@@ -149,6 +149,34 @@ describe('AgentSea leases and discovery', () => {
     }
   });
 
+  it('refuses Shield to a named operator whose token holds mcp:manage but not observability:operator', async () => {
+    const { fetchApp, issuer } = await createTestApp(
+      { ...env, ...operatorEnv, OBSERVABILITY_OPERATOR_SUBJECTS: 'user-1' },
+      { db },
+    );
+    const manageOnly = await issuer.sign({ sub: 'user-1', scope: 'mcp:manage' });
+    const operator = await issuer.sign({ sub: 'user-1', scope: 'mcp:manage observability:operator' });
+    const route = (token: string) =>
+      fetchApp(new URL(shieldPath, RESOURCE), { headers: { Authorization: `Bearer ${token}` } });
+    const tools = async (token: string) => {
+      const client = await connectClient(fetchApp, token);
+      try {
+        return (await client.listTools()).tools.map((tool) => tool.name);
+      } finally {
+        await client.close();
+      }
+    };
+
+    const refused = await route(manageOnly);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ error: 'insufficient_scope' });
+    expect(refused.headers.get('www-authenticate')).toContain('scope="observability:operator"');
+    expect(await tools(manageOnly)).not.toContain('shield_quota_status');
+    // The same subject with the operator scope is served, so the refusal above is the scope alone.
+    expect((await route(operator)).status).toBe(200);
+    expect(await tools(operator)).toContain('shield_quota_status');
+  });
+
   it('decodes a lease key only with an explicit prefix and checks its decoded length', () => {
     const bytes = leaseKeyBytes(key);
     expect(bytes).toEqual(new TextEncoder().encode(key));
@@ -180,7 +208,7 @@ describe('AgentSea leases and discovery', () => {
       return tools.get('agentsea_skill_lease_issue')?.({ skillSlug, kitId });
     };
     const kitSkills = {
-      sync: async () => [{ kit: 'engineer', skills: [{ identity: '@agentsea/paid' }] }],
+      sync: async () => [{ kit: 'engineer', skills: [{ identity: '@agentkit/paid' }] }],
     } as unknown as ModuleServices['kitSkills'];
 
     it('refuses a kit lease while kit skills are off, however the kit id is spelled', async () => {
@@ -202,6 +230,17 @@ describe('AgentSea leases and discovery', () => {
       const services = { skills: skills('skill://vendor/stolen/SKILL.md', 'skill://mine/SKILL.md') };
       expect((await issue(services, 'stolen', 'personal'))?.isError).toBe(true);
       expect((await issue(services, 'mine', 'personal'))?.isError).toBeUndefined();
+    });
+
+    it('also leases the exact skill://agentsea/<slug> URI as personal, and no other publisher', async () => {
+      const services = {
+        skills: skills('skill://agentsea/synced/SKILL.md', 'skill://agentsea/deep/nested/SKILL.md'),
+      };
+      expect((await issue(services, 'synced', 'personal'))?.isError).toBeUndefined();
+      expect((await issue(services, 'nested', 'personal'))?.isError).toBe(true);
+      expect((await issue(services, 'deep', 'personal'))?.isError).toBe(true);
+      const other = { skills: skills('skill://agentkit/synced/SKILL.md') };
+      expect((await issue(other, 'synced', 'personal'))?.isError).toBe(true);
     });
   });
 

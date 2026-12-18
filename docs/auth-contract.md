@@ -144,8 +144,9 @@ invoke. Both authenticate as a `user` principal whose subject is
 exchanged for another audience and never forwarded upstream.
 
 Startup refuses a token that is shorter than 32 bytes, contains whitespace, starts with `akema_`,
-equals the other role's token, or looks guessable: fewer than 8 distinct characters, under 3 bits of
-Shannon entropy per character, or one unit of up to 32 characters repeated. Generate each with
+equals the other role's token, or looks guessable: fewer than 8 distinct characters, one unit of up
+to 32 characters repeated, or, for a token under 48 characters, under 3 bits of Shannon entropy per
+character. Generate each with
 `openssl rand -hex 32`. Tokens are compared by SHA-256 digest in constant time and never appear in
 `config`, logs or `/llms.txt`.
 
@@ -170,7 +171,7 @@ operator answers 404 `view_disabled`.
 `AGENTSEA_LEASE_HMAC_KEY`). A lease is a 900-second HMAC-signed token bound to the caller's subject,
 the gateway audience, one skill and one kit. A kit lease other than `personal` is issued only with
 `KIT_SKILLS_ENABLED` and only for a skill the caller's synced kit lists; a `personal` lease needs
-the exact `skill://<slug>/SKILL.md` in the caller's own skills. `AGENTSEA_LEASE_HMAC_KEY` must be at
+the exact `skill://<slug>/SKILL.md` or `skill://agentsea/<slug>/SKILL.md` in the caller's own skills. `AGENTSEA_LEASE_HMAC_KEY` must be at
 least 32 bytes after decoding. Only an explicit prefix selects an encoding: `hex:<hex>` and
 `base64:<base64>` decode; `utf8:<text>` and an unprefixed value use the text's UTF-8 bytes. A value is
 never sniffed. Changing the key, or its encoding, invalidates the leases issued so far (at most 15
@@ -1394,7 +1395,7 @@ version 0.
 
 Status: enforced with `KIT_SKILLS_ENABLED` (`packages/core/src/skills/kit-skills.ts`, client
 `packages/core/src/skillx/kit-lease.ts`, `kit-binding.ts`). Paid kit skills are synced per person,
-not installed: the library still refuses `@agentsea/*` installs with 403 `entitlement_required`.
+not installed: the library still refuses `@agentkit/*` installs with 403 `entitlement_required`.
 
 - **Who syncs**: only a `user` principal, with its own verified token (kept beside the principal,
   never on it, never logged). Service, enterprise and delegated principals see no kit skills.

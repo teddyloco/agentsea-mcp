@@ -1,6 +1,7 @@
 import * as z from 'zod/v4';
 import { hasScope } from '../../auth/scopes.js';
 import type { Principal } from '../../auth/verifier.js';
+import { RESERVED_PUBLISHER } from '../../skillx/identity.js';
 import { jsonResult, toolError } from '../../tools/tool-results.js';
 import { viewEntitled, viewServed } from '../gateway/observability-view-tools.js';
 import type { GatewayModule, ModuleServices } from '../module.js';
@@ -16,22 +17,26 @@ const unavailable = () => toolError('lease_unavailable', 'Skill leases unavailab
 
 /**
  * Whether the caller may hold a lease for `skillSlug` under `kitId`. A kit lease needs the caller's
- * synced kit skills (`KIT_SKILLS_ENABLED`) and the kit to list the skill; `personal` needs the exact
- * skill URI in the caller's own provider. A kit id is never taken on trust.
+ * synced kit skills (`KIT_SKILLS_ENABLED`) and the kit to list the skill; `personal` needs one of the
+ * exact skill URIs `skill://<slug>/SKILL.md` or `skill://agentsea/<slug>/SKILL.md` in the caller's
+ * own provider. A kit id is never taken on trust.
  */
 async function entitled(services: ModuleServices, principal: Principal, skillSlug: string, kitId: string) {
   if (kitId !== 'personal') {
     if (!services.kitSkills) return false;
     const kits = await services.kitSkills.sync(principal);
     return kits.some(
-      (item) => item.kit === kitId && item.skills.some((skill) => skill.identity === `@agentsea/${skillSlug}`),
+      (item) =>
+        item.kit === kitId && item.skills.some((skill) => skill.identity === `@${RESERVED_PUBLISHER}/${skillSlug}`),
     );
   }
   const provider = services.skills ?? services.skillLibrary?.provider;
   if (!provider) return false;
-  const entries = await provider.list(principal);
-  const uri = `skill://${skillSlug}/SKILL.md`;
-  return entries.some((entry) => entry.uri === uri) && Boolean(await provider.get(uri, principal));
+  const listed = new Set((await provider.list(principal)).map((entry) => entry.uri));
+  for (const uri of [`skill://${skillSlug}/SKILL.md`, `skill://agentsea/${skillSlug}/SKILL.md`]) {
+    if (listed.has(uri) && (await provider.get(uri, principal))) return true;
+  }
+  return false;
 }
 
 export const registerAgentseaTools: NonNullable<GatewayModule['registerTools']> = (server, services, principal) => {

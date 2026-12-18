@@ -26,9 +26,13 @@ function constantTimeEqual(left: Uint8Array, right: Uint8Array): boolean {
   return diff === 0;
 }
 
+/** Tokens this long carry enough total entropy that a low per-character entropy is no longer refused. */
+const ENTROPY_CHECK_BELOW_CHARS = 48;
+
 /**
- * Whether `token` looks guessable: few distinct characters, a low Shannon entropy per character, or
- * one short unit repeated (`aaaa…`, `abcabc…`). Tokens from `openssl rand -hex 16` or longer pass.
+ * Whether `token` looks guessable: fewer than 8 distinct characters, one short unit repeated
+ * (`aaaa…`, `abcabc…`), or, under {@link ENTROPY_CHECK_BELOW_CHARS} characters, under 3 bits of
+ * Shannon entropy per character. Tokens from `openssl rand -hex 32` pass.
  */
 function lowEntropy(token: string): boolean {
   const chars = [...token];
@@ -37,7 +41,7 @@ function lowEntropy(token: string): boolean {
   if (counts.size < 8) return true;
   let bits = 0;
   for (const count of counts.values()) bits -= (count / chars.length) * Math.log2(count / chars.length);
-  return bits < 3 || /^(.{1,32}?)\1+$/su.test(token);
+  return (chars.length < ENTROPY_CHECK_BELOW_CHARS && bits < 3) || /^(.{1,32}?)\1+$/su.test(token);
 }
 
 export function validatePersonalTokens(invoke?: string, admin?: string) {

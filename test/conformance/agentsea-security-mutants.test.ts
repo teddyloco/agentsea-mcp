@@ -29,7 +29,8 @@ function uniquePredicate(file: string, predicate: string) {
 /**
  * Load a copy of a source file whose one predicate is replaced, so the real code (with its real
  * imports) runs with the guard removed. The copy sits next to the original so relative imports
- * resolve, and is deleted as soon as it is loaded.
+ * resolve, and is deleted as soon as it is loaded; `*.mutant-*.ts` is git-ignored and excluded from
+ * biome and the core tsconfig, so a copy left by a killed run never lands in a commit or a check.
  */
 async function loadMutant<T>(file: string, predicate: string, replacement: string): Promise<T> {
   uniquePredicate(file, predicate);

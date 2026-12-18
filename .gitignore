@@ -167,3 +167,6 @@ data/
 
 # Keyring file for the compose Docker secret example
 agentsea-mcp-keys.json
+
+# Transient source mutants written beside the original by test/conformance/agentsea-security-mutants.test.ts
+*.mutant-*.ts

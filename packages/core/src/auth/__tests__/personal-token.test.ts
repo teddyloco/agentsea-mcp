@@ -73,6 +73,16 @@ describe('personal bearer authentication', () => {
     }
   });
 
+  it('applies the per-character entropy threshold only below 48 characters', () => {
+    // 8 distinct characters, about 2.66 bits each: refused at 47 characters, accepted at 51.
+    const passphrase = 'tennessee.assesses.senses.at.nine.sea.tents.and.ten';
+    expect(() => parse({ PERSONAL_INVOKE_TOKEN: passphrase.slice(0, 47) })).toThrow(/random/);
+    expect(parse({ PERSONAL_INVOKE_TOKEN: passphrase }).personalInvokeToken).toBe(passphrase);
+    // `openssl rand -hex 16` output: 32 hex characters, under the threshold length, still accepted.
+    const hex16 = '3f9c1a7e5b2d8046c1e7a93b5f0d2c84';
+    expect(parse({ PERSONAL_ADMIN_TOKEN: hex16 }).personalAdminToken).toBe(hex16);
+  });
+
   it('refuses personal-only instances that ask for features needing AgentSea sign-in', () => {
     for (const flag of ['CONSOLE_ENABLED', 'KIT_SKILLS_ENABLED', 'EMA_ENABLED']) {
       expect(() => parse({ PERSONAL_ADMIN_TOKEN: admin, [flag]: 'true' }), flag).toThrow(
