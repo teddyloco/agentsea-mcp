@@ -67,11 +67,24 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # gitleaks CLI via its official image; the action needs a paid license for organizations.
+      # Pinned gitleaks release binary, verified against a committed SHA-256 before it runs. The
+      # self-hosted runner has no Docker socket, and the action needs a paid license for organizations.
       - name: gitleaks (full history)
-        run: >-
-          docker run --rm -v "$PWD:/repo" -w /repo --entrypoint sh ghcr.io/gitleaks/gitleaks:v8.28.0@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854
-          -c 'git config --global --add safe.directory /repo && gitleaks git . --redact --no-banner --exit-code 1'
+        env:
+          GITLEAKS_VERSION: 8.28.0
+          GITLEAKS_SHA256_X64: a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb
+          GITLEAKS_SHA256_ARM64: eff65261156100e5d94a6b3dec313d532fddfe19ae1590bf7a2b4f2699128356
+        run: |
+          case "$(uname -m)" in
+            x86_64) arch=x64; sha="$GITLEAKS_SHA256_X64" ;;
+            aarch64|arm64) arch=arm64; sha="$GITLEAKS_SHA256_ARM64" ;;
+            *) echo "::error::unsupported runner architecture $(uname -m)"; exit 1 ;;
+          esac
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_${arch}.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$tarball" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$tarball"
+          echo "$sha  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git . --redact --no-banner --exit-code 1
 
   release:
     if: github.event_name == 'push'
