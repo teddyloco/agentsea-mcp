@@ -26,11 +26,28 @@ function constantTimeEqual(left: Uint8Array, right: Uint8Array): boolean {
   return diff === 0;
 }
 
+/**
+ * Whether `token` looks guessable: few distinct characters, a low Shannon entropy per character, or
+ * one short unit repeated (`aaaa…`, `abcabc…`). Tokens from `openssl rand -hex 16` or longer pass.
+ */
+function lowEntropy(token: string): boolean {
+  const chars = [...token];
+  const counts = new Map<string, number>();
+  for (const char of chars) counts.set(char, (counts.get(char) ?? 0) + 1);
+  if (counts.size < 8) return true;
+  let bits = 0;
+  for (const count of counts.values()) bits -= (count / chars.length) * Math.log2(count / chars.length);
+  return bits < 3 || /^(.{1,32}?)\1+$/su.test(token);
+}
+
 export function validatePersonalTokens(invoke?: string, admin?: string) {
   for (const token of [invoke, admin]) {
     if (token === undefined) continue;
     if (ENCODER.encode(token).length < 32 || /\s/u.test(token) || token.startsWith('akema_')) {
       throw new Error('Personal tokens require at least 32 bytes, no whitespace and no akema_ prefix');
+    }
+    if (lowEntropy(token)) {
+      throw new Error('Personal tokens must be random: generate one with `openssl rand -hex 32`');
     }
   }
   if (invoke !== undefined && admin !== undefined && constantTimeEqual(ENCODER.encode(invoke), ENCODER.encode(admin))) {

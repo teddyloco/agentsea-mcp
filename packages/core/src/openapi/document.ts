@@ -601,9 +601,12 @@ const OPERATIONS: readonly Operation[] = [
     path: '/agentsea/shield',
     operationId: 'getAgentseaShield',
     tag: 'agentsea',
-    summary: 'Read redacted Shield account, reservation and queue counts',
+    summary: 'Read redacted instance-wide Shield account, reservation and queue counts',
+    description: `Instance-wide, so it is an operator view: needs a bearer token for this resource holding \`${SCOPES.observabilityOperator}\` (\`${SCOPES.mcpManage}\` and \`${SCOPES.observabilityRead}\` are neither needed nor enough) from a person signed in directly who is named in \`OBSERVABILITY_OPERATOR_SUBJECTS\` (otherwise 403 \`principal_not_allowed\`, recorded in the caller's audit trail). Answers 404 \`view_disabled\` while the instance names no operator. MCP twin: \`shield_quota_status\`.`,
     access: 'manage',
+    scopes: [SCOPES.observabilityOperator],
     ok: { 200: 'ShieldQuotaStatus' },
+    errors: { 403: ['principal_not_allowed'], 404: ['view_disabled'] },
   },
   {
     method: 'post',
@@ -611,6 +614,8 @@ const OPERATIONS: readonly Operation[] = [
     operationId: 'revokeAgentseaLease',
     tag: 'agentsea',
     summary: 'Revoke an active skill lease owned by the authenticated subject',
+    description:
+      "Idempotent: revoking a lease the subject already revoked answers 204 again. A lease that is invalid, expired, signed for another subject or audience answers 400 `invalid_request`. Success and a separation-of-duties refusal are recorded in the subject's audit trail.",
     access: 'manage',
     body: 'RevokeLeaseRequest',
     ok: { 204: null },

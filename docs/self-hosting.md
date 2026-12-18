@@ -25,6 +25,19 @@ the instance then serves the proof itself, and a reverse proxy in front of it mu
 `/.well-known/agentsea-mcp-gateway`. Keep the token configured while the registration should last
 ([auth contract](auth-contract.md#self-hosted-registration-proof)).
 
+A single-owner instance can skip OAuth and use static bearer tokens: set `PERSONAL_INVOKE_TOKEN`
+(or its alias `PERSONAL_ACCESS_TOKEN`) for agents and `PERSONAL_ADMIN_TOKEN` for management, each
+random and at least 32 bytes (`openssl rand -hex 32`; repeated or low-entropy values stop startup),
+and leave `OAUTH_ISSUER` unset. That PAT-only mode refuses `CONSOLE_ENABLED`, `KIT_SKILLS_ENABLED`
+and `EMA_ENABLED`. Rotate a token by setting a new value and restarting: the old one stops working
+immediately. For the AgentSea module (`AGENTSEA_MODULE_ENABLED=true`) add `AGENTSEA_LEASE_HMAC_KEY`
+(32+ bytes; `hex:` or `base64:` prefix to decode, else UTF-8), optionally `AGS_SHIELD_URL`, and, to
+read the instance-wide Shield status, `OBSERVABILITY_ENABLED=true` with
+`OBSERVABILITY_OPERATOR_SUBJECTS` naming the owner subject (`GATEWAY_OWNER_SUBJECT`, or
+`agentsea:personal`). `GET /llms.txt` is always public and lists the endpoint, auth methods, tool
+names and client snippets, never a secret. Details:
+[auth contract](auth-contract.md#personal-bearer-tokens-pat-only).
+
 A personal instance should set `GATEWAY_OWNER_SUBJECT` to its owner's AgentSea user id, and keep
 `AUTH_MODE=required`. Without it, the instance accepts any valid token the authorization server
 issues for its audience, so whoever later controls that audience registration could have tokens

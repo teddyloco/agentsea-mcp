@@ -36,17 +36,27 @@ function decode(value: string) {
   return Uint8Array.from(atob(value.replaceAll('-', '+').replaceAll('_', '/')), (char) => char.charCodeAt(0));
 }
 
-/** Prefixes disambiguate ordinary passphrases from encoded keys. */
+/**
+ * Only an explicit prefix selects an encoding: `hex:` and `base64:` decode, `utf8:` and no prefix
+ * use the text's UTF-8 bytes. A value is never sniffed, so a passphrase that merely looks like hex
+ * or base64 keeps its full UTF-8 length.
+ */
 export function leaseKeyBytes(value: string) {
   let bytes: Uint8Array<ArrayBuffer>;
-  if (value.startsWith('hex:') || /^(?:[a-f\d]{2}){32,}$/i.test(value)) {
-    const hex = value.replace(/^hex:/, '');
+  if (value.startsWith('hex:')) {
+    const hex = value.slice('hex:'.length);
     if (!/^(?:[a-f\d]{2})+$/i.test(hex)) throw new Error('Invalid hex lease key');
     bytes = Uint8Array.from(hex.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
-  } else if (value.startsWith('base64:') || /^(?:[\w+/-]{43,}|[\w+/-]+={1,2})$/.test(value)) {
-    bytes = decode(value.replace(/^base64:/, ''));
+  } else if (value.startsWith('base64:')) {
+    const text = value.slice('base64:'.length);
+    if (!/^[\w+/-]+={0,2}$/.test(text)) throw new Error('Invalid base64 lease key');
+    try {
+      bytes = decode(text);
+    } catch {
+      throw new Error('Invalid base64 lease key');
+    }
   } else {
-    bytes = encoder.encode(value.replace(/^utf8:/, ''));
+    bytes = encoder.encode(value.startsWith('utf8:') ? value.slice('utf8:'.length) : value);
   }
   if (bytes.length < 32) throw new Error('AGENTSEA_LEASE_HMAC_KEY requires at least 32 decoded bytes');
   return bytes;
@@ -80,9 +90,9 @@ export async function issueSkillLease({ key, sub, aud, skillSlug, kitId }: Lease
   return { token: `${data}.${encode(new Uint8Array(signature))}`, expiresAt: payload.exp };
 }
 
-/** Invalid, expired and revoked credentials all yield null. Storage errors propagate to the caller. */
-export async function verifySkillLease(
-  { key, sub, aud, db, kitId, skillSlug }: LeaseContext & Partial<Binding>,
+/** The signature, subject, audience, bindings and lifetime of a lease; whether it was revoked is not checked. */
+async function readLease(
+  { key, sub, aud, kitId, skillSlug }: Omit<LeaseContext, 'db'> & Partial<Binding>,
   token: string,
 ): Promise<Payload | null> {
   if (token.length > 8192 || !/^[\w-]+\.[\w-]{43}$/.test(token)) return null;
@@ -116,19 +126,39 @@ export async function verifySkillLease(
     return null;
   }
   if (payload.exp <= now) return null;
-  const revoked = await db
+  return payload;
+}
+
+/** Invalid, expired and revoked credentials all yield null. Storage errors propagate to the caller. */
+export async function verifySkillLease(
+  context: LeaseContext & Partial<Binding>,
+  token: string,
+): Promise<Payload | null> {
+  const payload = await readLease(context, token);
+  if (!payload) return null;
+  const revoked = await context.db
     .prepare('SELECT 1 FROM agentsea_lease_revocations WHERE owner = ? AND jti = ?')
-    .bind(sub, payload.jti)
+    .bind(context.sub, payload.jti)
     .first();
   return revoked === null ? payload : null;
 }
 
-export async function revokeSkillLease(context: LeaseContext, token: string): Promise<boolean> {
-  const payload = await verifySkillLease(context, token);
-  if (!payload) return false;
-  await context.db
-    .prepare('INSERT OR IGNORE INTO agentsea_lease_revocations (owner, jti, expires_at) VALUES (?, ?, ?)')
-    .bind(context.sub, payload.jti, payload.exp)
-    .run();
-  return true;
+/**
+ * Revoke a live lease of the caller and sweep the revocations of expired leases. Idempotent: a lease
+ * the caller already revoked is revoked again without a change. Null when the lease is not the caller's, or is invalid or expired.
+ */
+export async function revokeSkillLease(context: LeaseContext, token: string): Promise<Payload | null> {
+  const payload = await readLease(context, token);
+  if (!payload) return null;
+  // A revocation only matters until its lease expires, so every revocation also sweeps the expired
+  // ones: the table stays at most one lease lifetime deep, with or without a scheduled purge.
+  await context.db.batch([
+    context.db
+      .prepare('DELETE FROM agentsea_lease_revocations WHERE expires_at < ?')
+      .bind(Math.floor(Date.now() / 1000)),
+    context.db
+      .prepare('INSERT OR IGNORE INTO agentsea_lease_revocations (owner, jti, expires_at) VALUES (?, ?, ?)')
+      .bind(context.sub, payload.jti, payload.exp),
+  ]);
+  return payload;
 }

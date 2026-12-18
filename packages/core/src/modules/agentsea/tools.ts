@@ -2,6 +2,7 @@ import * as z from 'zod/v4';
 import { hasScope } from '../../auth/scopes.js';
 import type { Principal } from '../../auth/verifier.js';
 import { jsonResult, toolError } from '../../tools/tool-results.js';
+import { viewEntitled, viewServed } from '../gateway/observability-view-tools.js';
 import type { GatewayModule, ModuleServices } from '../module.js';
 import { buildClientConfigs } from './client-config.js';
 import { issueSkillLease, verifySkillLease } from './leases.js';
@@ -13,8 +14,14 @@ const clients = z.enum(['claude', 'codex', 'cursor', 'agy', 'omp']);
 
 const unavailable = () => toolError('lease_unavailable', 'Skill leases unavailable');
 
+/**
+ * Whether the caller may hold a lease for `skillSlug` under `kitId`. A kit lease needs the caller's
+ * synced kit skills (`KIT_SKILLS_ENABLED`) and the kit to list the skill; `personal` needs the exact
+ * skill URI in the caller's own provider. A kit id is never taken on trust.
+ */
 async function entitled(services: ModuleServices, principal: Principal, skillSlug: string, kitId: string) {
-  if (services.kitSkills && kitId !== 'personal') {
+  if (kitId !== 'personal') {
+    if (!services.kitSkills) return false;
     const kits = await services.kitSkills.sync(principal);
     return kits.some(
       (item) => item.kit === kitId && item.skills.some((skill) => skill.identity === `@agentsea/${skillSlug}`),
@@ -23,19 +30,29 @@ async function entitled(services: ModuleServices, principal: Principal, skillSlu
   const provider = services.skills ?? services.skillLibrary?.provider;
   if (!provider) return false;
   const entries = await provider.list(principal);
-  const entry = entries.find(
-    ({ uri }) => uri === `skill://${skillSlug}/SKILL.md` || uri.endsWith(`/${skillSlug}/SKILL.md`),
-  );
-  return entry !== undefined && Boolean(await provider.get(entry.uri, principal));
+  const uri = `skill://${skillSlug}/SKILL.md`;
+  return entries.some((entry) => entry.uri === uri) && Boolean(await provider.get(uri, principal));
 }
 
 export const registerAgentseaTools: NonNullable<GatewayModule['registerTools']> = (server, services, principal) => {
   const { config, db } = services;
-  if (hasScope(principal, 'observability:read')) {
+  // Shield status describes the whole instance, not the caller: only an operator named in
+  // OBSERVABILITY_OPERATOR_SUBJECTS reads it, like the operator diagnostics view.
+  if (hasScope(principal, 'observability:operator') && viewServed(config, 'operator')) {
     server.registerTool(
       'shield_quota_status',
-      { description: 'Read redacted Shield account and queue counts.', inputSchema: z.strictObject({}) },
-      async () => jsonResult(await readShieldQuotaStatus(config.agsShieldUrl)),
+      { description: 'Read redacted instance-wide Shield account and queue counts.', inputSchema: z.strictObject({}) },
+      async () => {
+        if (!viewEntitled(config, principal, 'operator')) {
+          await services.audit.record(principal, {
+            action: 'agentsea.shield.read',
+            outcome: 'denied',
+            detail: { reason: 'principal_not_allowed' },
+          });
+          return toolError('principal_not_allowed', 'Only an instance operator reads Shield status');
+        }
+        return jsonResult(await readShieldQuotaStatus(config.agsShieldUrl));
+      },
     );
   }
   if (!hasScope(principal, 'skills:read')) return;
