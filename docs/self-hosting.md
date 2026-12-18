@@ -38,6 +38,13 @@ read the instance-wide Shield status, `OBSERVABILITY_ENABLED=true` with
 names and client snippets, never a secret. Details:
 [auth contract](auth-contract.md#personal-bearer-tokens-pat-only).
 
+> **Upgrade note: `AGENTSEA_LEASE_HMAC_KEY` encoding.** The key is no longer sniffed: only a
+> `hex:` or `base64:` prefix decodes it, and any other value is used as its UTF-8 bytes. If your key
+> is an unprefixed hex or base64 string (for example from `openssl rand -hex 32` or
+> `openssl rand -base64 32`), set it as `hex:<value>` or `base64:<value>` before upgrading, so the
+> gateway keeps signing with the same key bytes. Without the prefix the key bytes change, and every
+> skill lease issued before the upgrade stops verifying (agents must request a new lease).
+
 A personal instance should set `GATEWAY_OWNER_SUBJECT` to its owner's AgentSea user id, and keep
 `AUTH_MODE=required`. Without it, the instance accepts any valid token the authorization server
 issues for its audience, so whoever later controls that audience registration could have tokens

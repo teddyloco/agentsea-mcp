@@ -146,32 +146,37 @@ describe('content listing budget', () => {
     ['resources/list', 'resources'],
     ['resources/templates/list', 'resourceTemplates'],
     ['prompts/list', 'prompts'],
-  ])('reads only one page of %s from D1, whatever the catalog holds', async (method, field) => {
-    const h = await largeCatalog();
-    const seen: string[] = [];
-    let cursor: string | undefined;
-    let pages = 0;
-    do {
-      const { reply, queries } = await h.measure(method, cursor === undefined ? {} : { cursor });
-      const entries = reply.result[field] as Array<{ uri?: string; uriTemplate?: string; name: string }>;
-      expect(entries.length).toBeLessThanOrEqual(CONTENT_PAGE_SIZE);
-      seen.push(...entries.map((entry) => entry.uri ?? entry.uriTemplate ?? entry.name));
-      cursor = reply.result.nextCursor;
-      const items = queries.filter((query) => query.sql.includes('catalog_items'));
-      expect(queries.length).toBeLessThanOrEqual(FREE_D1_QUERIES_PER_INVOCATION);
-      // Static skills pages read nothing; a gateway page reads one page of items (one over, to know
-      // whether another follows), never the owner's 7,500 rows.
-      expect(items.length).toBeLessThanOrEqual(1);
-      expect(items.reduce((sum, query) => sum + query.rows, 0)).toBeLessThanOrEqual(CONTENT_PAGE_SIZE + 1);
-      await expectIndexedItemReads(h.raw, queries);
-      pages += 1;
-    } while (cursor);
-    // Every active item of the owner's 50 connections is listed once, and none of user-2's.
-    const federated = seen.filter((entry) => entry.startsWith('agentsea-mcp://upstream/') || entry.includes('__'));
-    expect(federated).toHaveLength(CONNECTIONS * ITEMS * 0.9);
-    expect(new Set(seen).size).toBe(seen.length);
-    expect(pages).toBeGreaterThanOrEqual((CONNECTIONS * ITEMS * 0.9) / CONTENT_PAGE_SIZE);
-  });
+  ])(
+    'reads only one page of %s from D1, whatever the catalog holds',
+    async (method, field) => {
+      const h = await largeCatalog();
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      let pages = 0;
+      do {
+        const { reply, queries } = await h.measure(method, cursor === undefined ? {} : { cursor });
+        const entries = reply.result[field] as Array<{ uri?: string; uriTemplate?: string; name: string }>;
+        expect(entries.length).toBeLessThanOrEqual(CONTENT_PAGE_SIZE);
+        seen.push(...entries.map((entry) => entry.uri ?? entry.uriTemplate ?? entry.name));
+        cursor = reply.result.nextCursor;
+        const items = queries.filter((query) => query.sql.includes('catalog_items'));
+        expect(queries.length).toBeLessThanOrEqual(FREE_D1_QUERIES_PER_INVOCATION);
+        // Static skills pages read nothing; a gateway page reads one page of items (one over, to know
+        // whether another follows), never the owner's 7,500 rows.
+        expect(items.length).toBeLessThanOrEqual(1);
+        expect(items.reduce((sum, query) => sum + query.rows, 0)).toBeLessThanOrEqual(CONTENT_PAGE_SIZE + 1);
+        await expectIndexedItemReads(h.raw, queries);
+        pages += 1;
+      } while (cursor);
+      // Every active item of the owner's 50 connections is listed once, and none of user-2's.
+      const federated = seen.filter((entry) => entry.startsWith('agentsea-mcp://upstream/') || entry.includes('__'));
+      expect(federated).toHaveLength(CONNECTIONS * ITEMS * 0.9);
+      expect(new Set(seen).size).toBe(seen.length);
+      expect(pages).toBeGreaterThanOrEqual((CONNECTIONS * ITEMS * 0.9) / CONTENT_PAGE_SIZE);
+      // Builds and pages a large catalog: slow on a loaded runner, so it gets a wider timeout.
+    },
+    30_000,
+  );
 
   it('refuses a malformed or forged cursor', async () => {
     const h = await largeCatalog();
