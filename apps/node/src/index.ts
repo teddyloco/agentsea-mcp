@@ -7,10 +7,13 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  createConfig,
+  createGateway,
   createUuidV7,
   GatewayError,
   SUPPORTED_MCP_PROTOCOLS,
   type AuthMode,
+  type GatewayInstance,
   type Handler,
 } from "@agentsea/mcp-gateway";
 import {
@@ -40,6 +43,7 @@ export interface StartNodeRuntimeOptions {
   host?: string;
   port?: number;
   handler?: Handler;
+  useFallbackHandler?: boolean;
   consoleDistDir?: string;
   consoleEnabled?: boolean;
   registerSignals?: boolean;
@@ -190,15 +194,38 @@ export async function startNodeRuntime(
   const publicBaseUrl = env.PUBLIC_BASE_URL ?? `http://${host}:${port}`;
   const consoleDistDir = options.consoleDistDir ?? env.CONSOLE_DIST_DIR ?? resolveDefaultConsoleDistDir();
 
-  const handler =
-    options.handler ??
-    createFallbackHandler({
+  let gateway: GatewayInstance | undefined;
+  let handler: Handler;
+
+  if (options.handler) {
+    handler = options.handler;
+  } else if (options.useFallbackHandler) {
+    handler = createFallbackHandler({
       authMode,
       publicBaseUrl,
       consoleEnabled,
     });
+  } else {
+    const allowDevVaultFallback =
+      parseBoolean(env.ALLOW_DEV_VAULT_FALLBACK, false) ||
+      (authMode === "disabled" && !env.VAULT_KEYRING_JSON);
+    const config = createConfig(
+      {
+        ...env,
+        HOST: host,
+        PORT: String(port),
+        PUBLIC_BASE_URL: publicBaseUrl,
+      },
+      { allowDevTestVaultFallback: allowDevVaultFallback }
+    );
+    gateway = createGateway({
+      config,
+      consoleEnabled,
+    });
+    handler = gateway.handler;
+  }
 
-  return createNodeServer({
+  const handle = await createNodeServer({
     host,
     port,
     handler,
@@ -206,6 +233,22 @@ export async function startNodeRuntime(
     consoleEnabled,
     registerSignals: options.registerSignals ?? false,
   });
+
+  if (!gateway) {
+    return handle;
+  }
+
+  const ownedGateway = gateway;
+  return {
+    ...handle,
+    async close() {
+      try {
+        await handle.close();
+      } finally {
+        ownedGateway.close();
+      }
+    },
+  };
 }
 
 function isDirectEntrypoint(): boolean {
