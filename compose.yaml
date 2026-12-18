@@ -1,0 +1,48 @@
+# AgentSea MCP Gateway — Mode A Personal Self-Host Compose (https://mcp.agentsea.space)
+# Override secrets via .env or compose.override.yaml before exposing beyond localhost.
+
+services:
+  mcp-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: agentsea/mcp-gateway:1.0.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      AUTH_MODE: "${AUTH_MODE:-personal}"
+      HOST: "0.0.0.0"
+      PORT: "8787"
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-http://127.0.0.1:8787}"
+      PERSONAL_ACCESS_TOKEN: "${PERSONAL_ACCESS_TOKEN:-agentsea-personal-token-replace-me}"
+      GATEWAY_OWNER_SUBJECT: "${GATEWAY_OWNER_SUBJECT:-owner}"
+      DATABASE_PATH: "/app/data/gateway.db"
+      ARTIFACTS_DIR: "/app/data/artifacts"
+      VAULT_KEYRING_JSON: '[{"keyId":"k1","keyMaterial":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}]'
+      VAULT_ACTIVE_KEY_ID: "${VAULT_ACTIVE_KEY_ID:-k1}"
+      CONSOLE_ENABLED: "${CONSOLE_ENABLED:-true}"
+      KIT_SKILLS_ENABLED: "${KIT_SKILLS_ENABLED:-false}"
+      KIT_SKILLS_LEASE_SECONDS: "${KIT_SKILLS_LEASE_SECONDS:-900}"
+    volumes:
+      - gateway_data:/app/data
+    read_only: false
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8787/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  gateway_data: {}
