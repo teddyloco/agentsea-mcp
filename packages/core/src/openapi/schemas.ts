@@ -262,6 +262,35 @@ export const CredentialInput = z
     'Upstream credential, sealed at rest and never returned. `oauth` credentials are created only by the OAuth flow',
   );
 
+const count = z.number().int().nonnegative();
+export const ShieldQuotaStatus = z.union([
+  z.object({ available: z.literal(false), status: z.literal('UNAVAILABLE'), error: z.string() }),
+  z.object({
+    available: z.literal(true),
+    status: z.string(),
+    version: z.string().nullable(),
+    routingStrategy: z.string().nullable(),
+    uptimeSeconds: count,
+    accounts: z.object({
+      total: count,
+      enabled: count,
+      ready: count,
+      exhausted: count,
+      cooling: count,
+      reauthRequired: count,
+      disabled: count,
+      local: count,
+    }),
+    reservations: z.object({
+      total: count,
+      activeCount: count,
+      reservedAccountCount: count,
+      floorEngaged: z.boolean(),
+    }).nullable(),
+    metrics: z.object({ inflight: count, waiting: count }).nullable(),
+  }),
+]);
+
 export const RefreshSummary = z.object({
   total: z.number().int(),
   added: z.number().int(),

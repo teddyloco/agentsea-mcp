@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type * as z from 'zod/v4';
 import type { ArtifactView, TransferTarget } from '../src/artifacts/artifact-service.js';
 import type { deliveryView, subscriptionView } from '../src/events/subscription-store.js';
+import { agentseaModule } from '../src/modules/agentsea/index.js';
 import type { connectionHealth } from '../src/modules/gateway/connection-health.js';
 import { createGatewayModule } from '../src/modules/gateway/index.js';
 import type { catalogItemView } from '../src/modules/gateway/rest-catalog-items.js';
@@ -132,7 +133,7 @@ describe('OpenAPI contract', () => {
   const mountedRoutes = async (env: Record<string, string>) => {
     const built = await createTestApp(
       { MODULES: 'gateway', DATA_ENCRYPTION_KEYS: KEYRING, ...env },
-      { db: openNodeSqlite(), modules: [createGatewayModule()] },
+      { db: openNodeSqlite(), modules: [agentseaModule, createGatewayModule()] },
     );
     return new Set(
       built.app.routes
@@ -143,6 +144,7 @@ describe('OpenAPI contract', () => {
 
   it('documents exactly the routes the gateway mounts under /api/v1 with every optional mode on', async () => {
     const mounted = await mountedRoutes({
+      AGENTSEA_MODULE_ENABLED: 'true',
       EMA_ENABLED: 'true',
       EMA_ADMIN_SUBJECTS: 'admin-1',
       MCP_EVENTS_ENABLED: 'true',
@@ -198,6 +200,7 @@ describe('OpenAPI contract', () => {
   it('mounts no enterprise route with Enterprise-Managed Authorization off', async () => {
     // MCP Events and observability stay on, so the enterprise routes are the only difference.
     const mounted = await mountedRoutes({
+      AGENTSEA_MODULE_ENABLED: 'true',
       MCP_EVENTS_ENABLED: 'true',
       OBSERVABILITY_ENABLED: 'true',
       DECISION_RERANK_ENABLED: 'true',

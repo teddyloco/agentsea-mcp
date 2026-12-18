@@ -15,6 +15,8 @@ servers:
 tags:
   - name: capabilities
     description: "Public description of this instance"
+  - name: agentsea
+    description: "Shield and skill leases, available with the agentsea module"
   - name: connections
     description: "Upstream MCP server connections"
   - name: import
@@ -68,6 +70,107 @@ tags:
   - name: ema-public
     description: "The EMA token endpoint, authenticated by the organization's client credentials and the ID-JAG"
 paths:
+  /agentsea/shield:
+    get:
+      operationId: getAgentseaShield
+      tags:
+        - agentsea
+      summary: "Read redacted Shield account, reservation and queue counts"
+      security:
+        - bearerAuth:
+            - "mcp:manage"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ShieldQuotaStatus"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          description: "Forbidden: `forbidden_host`, `forbidden_origin`, `insufficient_scope`"
+          headers:
+            WWW-Authenticate:
+              description: "Bearer challenge naming the protected resource metadata or the missing scope"
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - "$ref": "#/components/schemas/ErrorEnvelope"
+                  - "$ref": "#/components/schemas/GatewayErrorBody"
+          x-error-codes:
+            - forbidden_host
+            - forbidden_origin
+            - insufficient_scope
+        "500":
+          "$ref": "#/components/responses/InternalError"
+        "503":
+          "$ref": "#/components/responses/Unavailable"
+      x-required-scopes:
+        - "mcp:manage"
+  /agentsea/leases/revoke:
+    post:
+      operationId: revokeAgentseaLease
+      tags:
+        - agentsea
+      summary: "Revoke an active skill lease owned by the authenticated subject"
+      security:
+        - bearerAuth:
+            - "mcp:manage"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/RevokeLeaseRequest"
+      responses:
+        "204":
+          description: "No content"
+        "400":
+          description: "Invalid request: `invalid_request`"
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+          x-error-codes:
+            - invalid_request
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          description: "Forbidden: `forbidden_host`, `forbidden_origin`, `insufficient_scope`, `separation_of_duties`"
+          headers:
+            WWW-Authenticate:
+              description: "Bearer challenge naming the protected resource metadata or the missing scope"
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - "$ref": "#/components/schemas/ErrorEnvelope"
+                  - "$ref": "#/components/schemas/GatewayErrorBody"
+          x-error-codes:
+            - forbidden_host
+            - forbidden_origin
+            - insufficient_scope
+            - separation_of_duties
+        "413":
+          "$ref": "#/components/responses/PayloadTooLarge"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+        "500":
+          "$ref": "#/components/responses/InternalError"
+        "503":
+          "$ref": "#/components/responses/Unavailable"
+      x-required-scopes:
+        - "mcp:manage"
+      x-forbidden-scopes:
+        - "mcp:invoke"
+      x-rate-limit-buckets:
+        - api_mutation
   /capabilities:
     get:
       operationId: getCapabilities
@@ -17547,6 +17650,8 @@ components:
               type: array
               items:
                 type: string
+            personalBearer:
+              type: boolean
             protectedResourceMetadata:
               type: string
             scopesSupported:
@@ -17851,6 +17956,125 @@ components:
         - observability
       additionalProperties: false
       description: "What this gateway instance serves; public, no secrets"
+    ShieldQuotaStatus:
+      anyOf:
+        - type: object
+          properties:
+            available:
+              type: boolean
+              const: false
+            status:
+              type: string
+              const: UNAVAILABLE
+            error:
+              type: string
+          required:
+            - available
+            - status
+            - error
+          additionalProperties: false
+        - type: object
+          properties:
+            available:
+              type: boolean
+              const: true
+            status:
+              type: string
+            version:
+              type:
+                - string
+                - "null"
+            routingStrategy:
+              type:
+                - string
+                - "null"
+            uptimeSeconds:
+              type: integer
+              minimum: 0
+            accounts:
+              type: object
+              properties:
+                total:
+                  type: integer
+                  minimum: 0
+                enabled:
+                  type: integer
+                  minimum: 0
+                ready:
+                  type: integer
+                  minimum: 0
+                exhausted:
+                  type: integer
+                  minimum: 0
+                cooling:
+                  type: integer
+                  minimum: 0
+                reauthRequired:
+                  type: integer
+                  minimum: 0
+                disabled:
+                  type: integer
+                  minimum: 0
+                local:
+                  type: integer
+                  minimum: 0
+              required:
+                - total
+                - enabled
+                - ready
+                - exhausted
+                - cooling
+                - reauthRequired
+                - disabled
+                - local
+              additionalProperties: false
+            reservations:
+              anyOf:
+                - type: object
+                  properties:
+                    total:
+                      type: integer
+                      minimum: 0
+                    activeCount:
+                      type: integer
+                      minimum: 0
+                    reservedAccountCount:
+                      type: integer
+                      minimum: 0
+                    floorEngaged:
+                      type: boolean
+                  required:
+                    - total
+                    - activeCount
+                    - reservedAccountCount
+                    - floorEngaged
+                  additionalProperties: false
+                - type: "null"
+            metrics:
+              anyOf:
+                - type: object
+                  properties:
+                    inflight:
+                      type: integer
+                      minimum: 0
+                    waiting:
+                      type: integer
+                      minimum: 0
+                  required:
+                    - inflight
+                    - waiting
+                  additionalProperties: false
+                - type: "null"
+          required:
+            - available
+            - status
+            - version
+            - routingStrategy
+            - uptimeSeconds
+            - accounts
+            - reservations
+            - metrics
+          additionalProperties: false
     EmaOrgView:
       type: object
       properties:
@@ -26041,6 +26265,16 @@ components:
         - enabled
         - alerts
         - nextOffset
+      additionalProperties: false
+    RevokeLeaseRequest:
+      type: object
+      properties:
+        token:
+          type: string
+          minLength: 1
+          maxLength: 8192
+      required:
+        - token
       additionalProperties: false
     CredentialInput:
       oneOf:

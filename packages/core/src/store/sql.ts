@@ -1426,6 +1426,17 @@ export const MIGRATIONS: readonly Migration[] = [
       )`,
     ],
   },
+  {
+    id: '0046_agentsea_lease_revocations',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS agentsea_lease_revocations (
+        owner TEXT NOT NULL,
+        jti TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        PRIMARY KEY (owner, jti)
+      )`,
+    ],
+  },
 ];
 
 /** The statements of a trigger body that bump `columns` of the owner's revision row. */

@@ -19,6 +19,7 @@ import {
   MAX_DELIVERY_ATTEMPTS,
   MAX_SUBSCRIPTIONS_PER_OWNER,
 } from '../events/index.js';
+import { RevokeLeaseBody } from '../modules/agentsea/routes.js';
 import { MAX_CONTENT_PAGES } from '../modules/gateway/capability-candidates.js';
 import { JOB_TTL_MS, MAX_ACTIVE_JOBS_PER_OWNER } from '../modules/gateway/catalog-refresh-jobs.js';
 import { DecisionProviderView } from '../modules/gateway/decision-provider-store.js';
@@ -302,6 +303,7 @@ const ref = (name: string) => ({ $ref: `${COMPONENT_PREFIX}${name}` });
 
 /** Request bodies: the route validators themselves, with documentation-only refinements. */
 const REQUEST_SCHEMAS: Record<string, z.ZodType> = {
+  RevokeLeaseRequest: RevokeLeaseBody,
   CredentialInput: S.CredentialInput,
   NewConnectionRequest: NewConnectionBody.safeExtend({ credential: S.CredentialInput.optional() }),
   ConnectionPatchRequest: ConnectionPatch.safeExtend({ credential: S.CredentialInput.optional() }),
@@ -448,6 +450,7 @@ const RESPONSE_SCHEMAS: Record<string, z.ZodType> = {
   ArtifactDownloadResult: S.ArtifactDownloadResult,
   ClientMetadataDocument: S.ClientMetadataDocument,
   CapabilitiesDocument,
+  ShieldQuotaStatus: S.ShieldQuotaStatus,
   EmaOrgView: S.EmaOrgView,
   EmaIssuerView: S.EmaIssuerView,
   EmaClientView: S.EmaClientView,
@@ -593,6 +596,25 @@ const AUDIT_503 = { 503: ['audit_unavailable'] } as const;
 const EVENTS_ONLY = 'Mounted only when the instance sets `MCP_EVENTS_ENABLED=true`; otherwise answered with 404.';
 
 const OPERATIONS: readonly Operation[] = [
+  {
+    method: 'get',
+    path: '/agentsea/shield',
+    operationId: 'getAgentseaShield',
+    tag: 'agentsea',
+    summary: 'Read redacted Shield account, reservation and queue counts',
+    access: 'manage',
+    ok: { 200: 'ShieldQuotaStatus' },
+  },
+  {
+    method: 'post',
+    path: '/agentsea/leases/revoke',
+    operationId: 'revokeAgentseaLease',
+    tag: 'agentsea',
+    summary: 'Revoke an active skill lease owned by the authenticated subject',
+    access: 'manage',
+    body: 'RevokeLeaseRequest',
+    ok: { 204: null },
+  },
   {
     method: 'get',
     path: '/capabilities',
@@ -3805,6 +3827,7 @@ export function buildOpenApiDocument() {
     ],
     tags: [
       { name: 'capabilities', description: 'Public description of this instance' },
+      { name: 'agentsea', description: 'Shield and skill leases, available with the agentsea module' },
       { name: 'connections', description: 'Upstream MCP server connections' },
       { name: 'import', description: 'Import connections from an MCP client config' },
       { name: 'oauth', description: 'Authorize a connection at its upstream authorization server' },

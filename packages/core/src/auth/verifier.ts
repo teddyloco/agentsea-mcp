@@ -2,6 +2,7 @@ import type { AuthInfo } from '@modelcontextprotocol/server';
 import { OAuthError, OAuthErrorCode } from '@modelcontextprotocol/server';
 import { createRemoteJWKSet, errors, type JWTPayload, type JWTVerifyGetKey, jwtVerify } from 'jose';
 import type { GatewayConfig } from '../config.js';
+import { createPersonalTokenVerifier } from './personal-token.js';
 import {
   type EnterpriseGrantRef,
   effectiveScopes,
@@ -164,9 +165,16 @@ function tokenOwner(payload: AccessTokenClaims, identity: TokenIdentity): string
  * here when the token expires.
  */
 export function createTokenVerifier(config: GatewayConfig, keySet?: JWTVerifyGetKey) {
-  const jwks = keySet ?? createRemoteJWKSet(new URL(config.jwksUrl ?? `${config.issuer}/.well-known/jwks.json`));
+  const personal = createPersonalTokenVerifier(config);
+  const jwks =
+    config.oauthEnabled === false
+      ? undefined
+      : (keySet ?? createRemoteJWKSet(new URL(config.jwksUrl ?? `${config.issuer}/.well-known/jwks.json`)));
   return {
     async verifyAccessToken(token: string): Promise<AuthInfo> {
+      const match = await personal(token);
+      if (match) return match;
+      if (!jwks) throw invalidToken();
       let payload: AccessTokenClaims;
       try {
         ({ payload } = await jwtVerify<AccessTokenClaims>(token, jwks, {
@@ -242,6 +250,7 @@ export function principalOf(authInfo: AuthInfo | undefined): Principal | undefin
   if (!authInfo) return undefined;
   const extra = (authInfo.extra ?? {}) as {
     subject?: string;
+    personal?: boolean;
     grantId?: string;
     actors?: unknown;
     serviceOwner?: unknown;
@@ -257,7 +266,9 @@ export function principalOf(authInfo: AuthInfo | undefined): Principal | undefin
     kind,
   };
   if (extra.grantId) principal.grantId = extra.grantId;
-  if (typeof authInfo.token === 'string' && authInfo.token.length > 0) BEARER_TOKENS.set(principal, authInfo.token);
+  if (!extra.personal && typeof authInfo.token === 'string' && authInfo.token.length > 0) {
+    BEARER_TOKENS.set(principal, authInfo.token);
+  }
   if (kind === 'delegated' && Array.isArray(extra.actors) && extra.actors.every(nonEmpty)) {
     principal.actors = [...extra.actors];
   }

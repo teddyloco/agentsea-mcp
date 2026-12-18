@@ -511,6 +511,7 @@ describe('schema migrations', () => {
       '0035_subscription_gateway_credentials',
       '0036_subscription_scheduling',
       '0045_kit_skill_syncs',
+      '0046_agentsea_lease_revocations',
     ]);
     await db.prepare('DROP INDEX subscription_grants_session_active').run();
     for (const { table, column } of later.flatMap((m) => m.columns ?? [])) {

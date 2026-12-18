@@ -45,6 +45,7 @@ import {
   type ResolvedRuntime,
   type ServerDeps,
 } from './mcp-server.js';
+import { renderLlmsTxt } from './modules/agentsea/llms.js';
 import {
   enforcedScopes,
   type GatewayModule,
@@ -146,7 +147,9 @@ export function resolveRuntime(
   authenticate: ModuleServices['authenticate'] = unauthenticated,
 ): ResolvedRuntime {
   const { config } = deps;
-  const registry = deps.modules ?? DEFAULT_MODULES;
+  const registry = (deps.modules ?? DEFAULT_MODULES).filter(
+    (module) => module.id !== 'agentsea' || config.enabledModules.includes(module.id),
+  );
   const known = new Set(registry.map((module) => module.id));
   const unknown = config.enabledModules.filter((id) => !known.has(id));
   if (unknown.length > 0) throw new Error(`MODULES names unknown modules: ${unknown.join(', ')}`);
@@ -364,7 +367,8 @@ export function protectedResourceMetadata(config: GatewayConfig, scopes: readonl
     resource: config.resourceUrl,
     // The gateway's own EMA authorization server is listed after the AgentSea one, and only with the
     // mode on, so hosts that pick the first server keep signing in with AgentSea.
-    authorization_servers: config.ema ? [config.issuer, config.ema.issuer] : [config.issuer],
+    authorization_servers:
+      config.oauthEnabled === false ? [] : config.ema ? [config.issuer, config.ema.issuer] : [config.issuer],
     bearer_methods_supported: ['header'],
     // Only scopes this build enforces are advertised; new scopes are added with the tools that check them.
     scopes_supported: [...scopes],
@@ -719,6 +723,10 @@ export function createGatewayApp(deps: GatewayAppDeps) {
 
   // Public and read-only, so it is answered before the storage guard and the module routes' auth.
   const { capabilities } = runtime;
+  app.get('/llms.txt', (c) => {
+    c.header('Cache-Control', 'public, max-age=300');
+    return c.text(renderLlmsTxt(config, capabilities));
+  });
   app.get(`${MODULE_ROUTE_PREFIX}capabilities`, (c) => {
     c.header('Access-Control-Allow-Origin', '*');
     c.header('Cache-Control', 'public, max-age=300');

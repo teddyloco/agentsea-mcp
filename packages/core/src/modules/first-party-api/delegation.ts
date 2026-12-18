@@ -118,7 +118,9 @@ export function describeDelegationFailure(error: unknown, label: string, log = t
 
 /** The caller's verified bearer token for this request, which the exchange trades. */
 function subjectToken(request: ServerContext): string | undefined {
-  const token = request.http?.authInfo?.token;
+  const info = request.http?.authInfo;
+  if (info?.extra?.personal === true) return undefined;
+  const token = info?.token;
   return typeof token === 'string' && token.length > 0 ? token : undefined;
 }
 

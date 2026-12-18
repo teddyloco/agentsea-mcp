@@ -1,4 +1,6 @@
 /** Runtime-agnostic gateway configuration. Adapters (Workers, Node) build it from their environment. */
+import { validatePersonalTokens } from './auth/personal-token.js';
+import { leaseKeyBytes } from './modules/agentsea/leases.js';
 import {
   DEFAULT_AUDIT_RETENTION_DAYS,
   MAX_AUDIT_RETENTION_DAYS,
@@ -20,6 +22,12 @@ export interface GatewayConfig {
   resourceUrl: string;
   /** OAuth authorization server issuer, e.g. https://agentsea.space. */
   issuer: string;
+  personalInvokeToken?: string;
+  personalAdminToken?: string;
+  oauthEnabled?: boolean;
+  agentseaModuleEnabled?: boolean;
+  agsShieldUrl?: string;
+  agentseaLeaseHmacKey?: string;
   /** JWKS URL of the issuer. Defaults to `${issuer}/.well-known/jwks.json`. */
   jwksUrl?: string;
   /**
@@ -402,7 +410,16 @@ const AUTH_MODES: readonly AuthMode[] = ['required', 'optional', 'disabled'];
 /** Parse and validate config from a flat string map (Worker vars or the Node environment). Throws on invalid input. */
 export function parseConfig(env: Record<string, string | undefined>, defaults: { version: string }): GatewayConfig {
   const resourceUrl = requireUrl(env, 'MCP_RESOURCE_URL');
-  const issuer = requireUrl(env, 'OAUTH_ISSUER');
+  const invoke = env.PERSONAL_INVOKE_TOKEN ?? env.PERSONAL_ACCESS_TOKEN;
+  const admin = env.PERSONAL_ADMIN_TOKEN;
+  if (env.PERSONAL_ACCESS_TOKEN !== undefined && env.PERSONAL_ACCESS_TOKEN !== invoke) {
+    throw new Error('PERSONAL_ACCESS_TOKEN and PERSONAL_INVOKE_TOKEN disagree');
+  }
+  validatePersonalTokens(invoke, admin);
+  const personal = invoke !== undefined || admin !== undefined;
+  if (personal && env.AUTH_MODE === 'disabled') throw new Error('Personal tokens require authentication');
+  const patOnly = personal && env.OAUTH_ISSUER === undefined;
+  const issuer = patOnly ? new URL(resourceUrl).origin : requireUrl(env, 'OAUTH_ISSUER');
   const authMode = (env.AUTH_MODE ?? 'required') as AuthMode;
   if (!AUTH_MODES.includes(authMode)) throw new Error(`AUTH_MODE must be one of ${AUTH_MODES.join(', ')}`);
   const resourceHost = new URL(resourceUrl).hostname;
@@ -467,6 +484,22 @@ export function parseConfig(env: Record<string, string | undefined>, defaults: {
   ).replace(/\/+$/, '');
   if (config.fileTransferEnabled && !config.artifactsEnabled) {
     throw new Error('MCP_FILE_TRANSFER_ENABLED needs ARTIFACTS_ENABLED=true');
+  }
+  if (personal) {
+    Object.defineProperties(config, {
+      personalInvokeToken: { value: invoke, enumerable: false },
+      personalAdminToken: { value: admin, enumerable: false },
+    });
+    config.oauthEnabled = !patOnly;
+  }
+  if (parseBoolean(env, 'AGENTSEA_MODULE_ENABLED') && !config.enabledModules.includes('agentsea')) {
+    config.enabledModules.push('agentsea');
+  }
+  if (config.enabledModules.includes('agentsea')) config.agentseaModuleEnabled = true;
+  if (env.AGS_SHIELD_URL) config.agsShieldUrl = requireUrl(env, 'AGS_SHIELD_URL');
+  if (env.AGENTSEA_LEASE_HMAC_KEY !== undefined) {
+    leaseKeyBytes(env.AGENTSEA_LEASE_HMAC_KEY);
+    Object.defineProperty(config, 'agentseaLeaseHmacKey', { value: env.AGENTSEA_LEASE_HMAC_KEY, enumerable: false });
   }
   const ownerSubject = parseOwnerSubject(env.GATEWAY_OWNER_SUBJECT);
   if (ownerSubject !== undefined) config.ownerSubject = ownerSubject;

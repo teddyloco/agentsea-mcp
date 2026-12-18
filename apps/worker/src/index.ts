@@ -22,7 +22,13 @@ import { keepAliveInRequest, type WaitUntil, withRequestContext } from './reques
 /** Worker bindings. String vars come from wrangler.jsonc; secrets from `wrangler secret`. */
 export interface Env {
   MCP_RESOURCE_URL: string;
-  OAUTH_ISSUER: string;
+  OAUTH_ISSUER?: string;
+  PERSONAL_INVOKE_TOKEN?: string;
+  PERSONAL_ACCESS_TOKEN?: string;
+  PERSONAL_ADMIN_TOKEN?: string;
+  AGENTSEA_MODULE_ENABLED?: string;
+  AGS_SHIELD_URL?: string;
+  AGENTSEA_LEASE_HMAC_KEY?: string;
   OAUTH_JWKS_URL?: string;
   AUTH_MODE?: string;
   ALLOWED_HOSTS?: string;
@@ -181,6 +187,12 @@ function appFor(env: Env): Promise<App> {
   const key = JSON.stringify([
     env.MCP_RESOURCE_URL,
     env.OAUTH_ISSUER,
+    env.PERSONAL_INVOKE_TOKEN,
+    env.PERSONAL_ACCESS_TOKEN,
+    env.PERSONAL_ADMIN_TOKEN,
+    env.AGENTSEA_MODULE_ENABLED,
+    env.AGS_SHIELD_URL,
+    env.AGENTSEA_LEASE_HMAC_KEY,
     env.OAUTH_JWKS_URL,
     env.AUTH_MODE,
     env.ALLOWED_HOSTS,

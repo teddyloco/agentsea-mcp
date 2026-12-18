@@ -153,6 +153,7 @@ export const CapabilitiesDocument = z
       mode: z.enum(['required', 'optional', 'disabled']),
       resource: z.string(),
       authorizationServers: z.array(z.string()),
+      personalBearer: z.boolean().optional(),
       protectedResourceMetadata: z.string(),
       scopesSupported: z.array(z.string()),
       ownerPinned: z
@@ -577,7 +578,9 @@ export function describeCapabilities(inputs: CapabilityInputs): Capabilities {
     auth: {
       mode: config.authMode,
       resource: config.resourceUrl,
-      authorizationServers: config.ema ? [config.issuer, config.ema.issuer] : [config.issuer],
+      authorizationServers:
+        config.oauthEnabled === false ? [] : config.ema ? [config.issuer, config.ema.issuer] : [config.issuer],
+      ...(config.personalInvokeToken || config.personalAdminToken ? { personalBearer: true } : {}),
       protectedResourceMetadata: inputs.protectedResourceMetadata,
       scopesSupported: [...inputs.scopes],
       ownerPinned: config.ownerSubject !== undefined,
