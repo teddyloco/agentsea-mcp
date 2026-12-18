@@ -135,14 +135,14 @@ describe('assertPublicUrl hostnames', () => {
     'https://intranet/',
     'https://mcp.agentsea.space/mcp',
     'https://staging.mcp.agentsea.space/mcp',
-    'https://MCP.agentsea.io./mcp',
+    'https://MCP.agentsea.space./mcp',
     'https://tenant.mcp.agentsea.space/',
   ])('blocks %s by default', (url) => {
     expect(codeOf(() => assertPublicUrl(url))).toBe('blocked_destination');
   });
 
-  it('allows other agentsea.io hosts and public names', () => {
-    expect(assertPublicUrl('https://agentsea.space/').hostname).toBe('agentsea.io');
+  it('allows other agentsea.space hosts and public names', () => {
+    expect(assertPublicUrl('https://agentsea.space/').hostname).toBe('agentsea.space');
     expect(assertPublicUrl('https://notmcp.agentsea.space/').hostname).toBe('notmcp.agentsea.space');
     expect(assertPublicUrl('https://evilmcp.agentsea.space.example.com/').hostname).toBe(
       'evilmcp.agentsea.space.example.com',
