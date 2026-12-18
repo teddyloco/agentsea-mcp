@@ -62,7 +62,7 @@ const KIT_ORIGINS = ['remote-signed', 'local-dev'];
 
 export interface ReleaseManifest {
   schemaVersion: ManifestSchema;
-  /** `skillx` for v1; `skillx` or `kit` (an `@agentsea` foundation mirror) for v2. */
+  /** `skillx` for v1; `skillx` or `kit` (an `@agentkit` foundation mirror) for v2. */
   provider: ReleaseProvider;
   /** The origin a kit release claims; registry-countersigned, never a trust upgrade. */
   kitOrigin?: string;

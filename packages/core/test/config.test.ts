@@ -224,7 +224,7 @@ describe('parseConfig SkillX settings', () => {
     ['a version without a digest', '@publisher/review-guardrails@1.2.0', /exact version and digest/],
     ['an invalid version', `@publisher/review-guardrails@latest@sha256:${'a'.repeat(64)}`, /exact version/],
     ['a malformed identity', 'review-guardrails', /is invalid/],
-    ['the reserved publisher', `@agentsea/kit@1.0.0@sha256:${'a'.repeat(64)}`, /reserved/],
+    ['the reserved publisher', `@agentkit/kit@1.0.0@sha256:${'a'.repeat(64)}`, /reserved/],
     ['a reserved alias', `@publisher/ak-tools@1.0.0@sha256:${'a'.repeat(64)}`, /reserved/],
   ])('refuses %s', (_label, ref, pattern) => {
     expect(() => parseConfig({ ...base, SKILLX_PACKAGES: ref }, { version: '1' })).toThrow(pattern);

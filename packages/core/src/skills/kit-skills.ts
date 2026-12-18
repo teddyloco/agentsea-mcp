@@ -3,7 +3,7 @@
  *
  * Sync: the person's token is exchanged for the leases API, which lists the kit releases the
  * account may lease (`GET /api/agentsea/leases/kits`). For each owned kit the newest release on the
- * preferred channels whose SkillX bindings are published is leased, its bound `@agentsea/<slug>`
+ * preferred channels whose SkillX bindings are published is leased, its bound `@agentkit/<slug>`
  * releases are verified (signed manifest, then signed kit binding) and each becomes a skill served
  * to that person only, at `skill://agentsea/<slug>/SKILL.md`. A sync is confirmed again (a new lease,
  * so a new entitlement check) once it is {@link KIT_SYNC_TTL_MS} old; a kit no longer listed loses
@@ -20,7 +20,7 @@ import { TokenExchangeError } from '../auth/token-exchange.js';
 import { bearerTokenOf } from '../auth/verifier.js';
 import type { SkillxClient } from '../skillx/client.js';
 import { SkillxError } from '../skillx/errors.js';
-import { splitIdentity } from '../skillx/identity.js';
+import { RESERVED_PUBLISHER, splitIdentity } from '../skillx/identity.js';
 import {
   type KitChannel,
   type KitLeaseClient,
@@ -144,14 +144,23 @@ function eligible(principal: Principal | undefined): principal is Principal {
   return principal?.kind === 'user' && bearerTokenOf(principal) !== undefined;
 }
 
+/**
+ * Kit skills are served under this gateway's own URI space, `skill://agentsea/<slug>/...`, while
+ * their SkillX identity keeps the registry's reserved publisher, `@agentkit/<slug>`.
+ */
+const KIT_SKILL_SPACE = 'agentsea';
+
 function identityOfUri(uri: string): string | undefined {
   const match = /^skill:\/\/agentsea\/([a-z0-9][a-z0-9._-]*)\//.exec(uri);
-  return match?.[1] ? `@agentsea/${match[1]}` : undefined;
+  return match?.[1] ? `@${RESERVED_PUBLISHER}/${match[1]}` : undefined;
+}
+
+function spaceOf(identity: string): string {
+  return `${KIT_SKILL_SPACE}/${splitIdentity(identity).slug}`;
 }
 
 function uriOf(identity: string): string {
-  const { publisher, slug } = splitIdentity(identity);
-  return `skill://${publisher}/${slug}/SKILL.md`;
+  return `skill://${spaceOf(identity)}/SKILL.md`;
 }
 
 function parseEntry(text: string): SkillEntry | undefined {
@@ -288,8 +297,10 @@ export function createKitSkills(options: KitSkillsOptions): KitSkills {
       }
       budget.fetches--;
       try {
-        const skill = await buildReleaseSkill(manifest, async (file) =>
-          libraryDocument(manifest, await leases.file(lease, manifest, file.path)),
+        const skill = await buildReleaseSkill(
+          manifest,
+          async (file) => libraryDocument(manifest, await leases.file(lease, manifest, file.path)),
+          spaceOf(manifest.identity),
         );
         add.push({
           identity: manifest.identity,

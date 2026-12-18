@@ -1,7 +1,7 @@
 {
-  "schema": "agentsea.skillx-http-status-fixtures/v1",
-  "authoredBy": "agentsea",
-  "description": "AgentSea-authored fixtures, not SkillX bytes. They encode the SkillX read API answers described in nextlevelbuilder/skillx docs/api-reference.md (Reading releases) and the AgentSea status mapping in docs/specs/skillx-source-contract.md section 7. Bodies are illustrative. Consumers map by status and, for 403 only, by error.code; an unknown code on another status follows the status row. A null response means no request is sent; networkError, dialedAddress and bodyBytes describe transport outcomes.",
+  "schema": "agentkit.skillx-http-status-fixtures/v1",
+  "authoredBy": "agentkit",
+  "description": "AgentKit-authored fixtures, not SkillX bytes. They encode the SkillX read API answers described in nextlevelbuilder/skillx docs/api-reference.md (Reading releases) and the AgentKit status mapping in docs/specs/skillx-source-contract.md section 7. Bodies are illustrative. Consumers map by status and, for 403 only, by error.code; an unknown code on another status follows the status row. A null response means no request is sent; networkError, dialedAddress and bodyBytes describe transport outcomes.",
   "cases": [
     {
       "name": "invalid bearer token",

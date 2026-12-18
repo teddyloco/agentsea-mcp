@@ -32,7 +32,7 @@ turns them on; anything marked "off by default" does nothing until an operator e
   skills keep serving while SkillX is down ([ADR 0020](adr/0020-per-owner-skill-library.md)).
   Keyword searches can return public release packages alongside SkillX listings. The Store never
   infers an installable package from a listing's slug or author.
-  The console's Skill Store includes a beta starter link to `@agentsea/plan` `0.1.0` on the
+  The console's Skill Store includes a beta starter link to `@bestagentkits/plan` `0.1.0` on the
   default browse view and plan searches. The link is advisory: verify the signed release and review
   its preview before selecting **Install**. The installation keeps the signed source release pin;
   for the exact leading `name: ak:plan` frontmatter, the MCP projection serves `name: plan` and
@@ -42,7 +42,7 @@ turns them on; anything marked "off by default" does nothing until an operator e
   only, at `skill://agentsea/<slug>/SKILL.md`. The gateway asks agentsea.io which kit releases the
   person may lease (`GET /api/agentsea/leases/kits`), leases the newest release on
   `KIT_SKILLS_CHANNELS` (default `stable,beta`, preferred first) whose SkillX bindings are published,
-  and verifies each bound `@agentsea/<slug>` manifest and its signed kit binding. File bytes are
+  and verifies each bound `@agentkit/<slug>` manifest and its signed kit binding. File bytes are
   never stored: every read is fetched from SkillX under a lease the person holds at that moment and
   checked against the signed manifest. The entitlement is confirmed again with a new lease every
   15 minutes; a kit no longer owned loses its skills then, and a lease agentsea.io revokes drops its

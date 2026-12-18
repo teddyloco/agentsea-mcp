@@ -92,7 +92,7 @@ describe('skill library API', () => {
     const h = await setup();
     expect((await h.api('POST', '/skills/library', h.manager, { identity: 'notes' })).status).toBe(400);
     expect((await h.api('POST', '/skills/library', h.manager, { identity: PACKAGE, extra: 1 })).status).toBe(400);
-    const reserved = await h.api('POST', '/skills/library', h.manager, { identity: '@agentsea/engineer' });
+    const reserved = await h.api('POST', '/skills/library', h.manager, { identity: '@agentkit/engineer' });
     expect(reserved.status).toBe(403);
     expect(reserved.json.error).toBe('entitlement_required');
     expect((await h.api('DELETE', `${ITEM}?revision=abc`, h.manager)).status).toBe(400);

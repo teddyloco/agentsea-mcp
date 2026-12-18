@@ -1,5 +1,5 @@
 /**
- * The `agentsea.skill-tree/v1` rules a SkillX manifest's `files` list must pass: path and segment
+ * The `agentkit.skill-tree/v1` rules a SkillX manifest's `files` list must pass: path and segment
  * rules, noise exclusion, NFC, case collisions, limits, and the line serialization whose SHA-256 is
  * the tree digest (`releaseDigest`).
  *
@@ -10,7 +10,11 @@
  */
 import { verifyFail } from './errors.js';
 
-export const TREE_SCHEMA = 'agentsea.skill-tree/v1';
+/**
+ * SkillX wire contract, hashed into every `releaseDigest` the registry signs: it keeps the
+ * registry's spelling, whatever this gateway is branded.
+ */
+export const TREE_SCHEMA = 'agentkit.skill-tree/v1';
 export const MODE_REGULAR = '100644';
 export const MODE_EXECUTABLE = '100755';
 
@@ -151,7 +155,7 @@ export function checkTree(files: readonly TreeFile[]): void {
   if (dirConflict) throw verifyFail('tree.case_collision', 'files', 'two directories collide under case folding');
 }
 
-/** The `agentsea.skill-tree/v1` serialization of files in UTF-8 byte order. */
+/** The `agentkit.skill-tree/v1` serialization of files in UTF-8 byte order. */
 export function serializeTree(files: readonly TreeFile[]): string {
   const sorted = [...files].sort((a, b) => compareUtf8(a.path, b.path));
   return `${TREE_SCHEMA}\n${sorted.map((f) => `${f.mode} ${f.sha256} ${f.size} ${f.path}\n`).join('')}`;

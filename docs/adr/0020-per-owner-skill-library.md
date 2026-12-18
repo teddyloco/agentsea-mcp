@@ -53,7 +53,7 @@ an operator and without seeing anyone else's choices.
    key derived from the file digest. Every read re-verifies the stored manifest signature and each
    file's sha256 and size, so tampered storage is never served.
 7. **Paid kit content is synced, not installed.** AgentSea kit releases and the reserved
-   `@agentsea` publisher are still refused by the library with 403 `entitlement_required`. Since
+   `@agentkit` publisher are still refused by the library with 403 `entitlement_required`. Since
    issue #69 they reach their owners another way: with `KIT_SKILLS_ENABLED`, the skills of each kit a
    person owns are synced per person under signed entitlement leases (see the
    [auth contract](../auth-contract.md#entitlement-leases-for-paid-kit-content-issue-69)), never

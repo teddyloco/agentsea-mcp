@@ -154,7 +154,7 @@ The **Skill Store** and **My Skills** pages require `SKILL_LIBRARY_ENABLED=true`
 session with `mcp:manage` without `mcp:invoke` for changes. A session that also has `mcp:invoke`
 is read-only. The store searches public SkillX metadata. Search
 by keywords or inspect an exact `@publisher/skill` and optional version. The default browse view and
-plan searches include a beta starter link for `@agentsea/plan` `0.1.0`. That link is advisory:
+plan searches include a beta starter link for `@bestagentkits/plan` `0.1.0`. That link is advisory:
 open it, verify the selected signed release and review the bounded preview, then choose **Install**.
 Matching public package names appear separately from directory listings when the registry supports
 release search. Open a package to check its signed manifest. If only beta releases exist, choose an
@@ -165,7 +165,7 @@ versions, or remove it. The installation is owner-scoped: an enabled skill is se
 person's MCP sessions, alongside the gateway's built-in skills. The page shows the publisher,
 provenance when declared, release digest and a bounded `SKILL.md` preview. The gateway verifies
 bytes against the manifest and does not run declared scripts. The signed source release pin is kept
-unchanged. For `@agentsea/plan`, only an exact leading `name: ak:plan` frontmatter is adapted
+unchanged. For `@bestagentkits/plan`, only an exact leading `name: ak:plan` frontmatter is adapted
 to `name: plan` for MCP; the served resource metadata digest matches those adapted bytes. This
 projection does not grant kit entitlements.
 

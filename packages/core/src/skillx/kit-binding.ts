@@ -1,12 +1,13 @@
 /**
  * `skillx.kit-binding/v1` verification, ported from `verifyKitBinding` of `@skillx/contracts`
  * (nextlevelbuilder/skillx `packages/contracts/src/kit-binding.ts`; that package is not published).
- * A binding links one signed `@agentsea/*` SkillX release to the agentsea.io kit release digests
+ * A binding links one signed `@agentkit/*` SkillX release to the agentsea.io kit release digests
  * it ships in; an entitlement lease package `{id, digest}` covers the release when `id` equals the
  * binding's `kit` and `digest` is listed. Verification never throws on document input.
  */
 import { type JsonObject, parseCanonicalObject, signingPayload } from './canonical-json.js';
 import { SkillxVerifyError } from './errors.js';
+import { RESERVED_PUBLISHER } from './identity.js';
 import type { SkillxTrustSet, VerifiedRelease } from './verify.js';
 import { verifySignature } from './verify.js';
 
@@ -14,7 +15,8 @@ export const KIT_BINDING_SCHEMA = 'skillx.kit-binding/v1';
 export const MAX_KIT_RELEASE_DIGESTS = 64;
 export const AGENTSEA_KIT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
-const IDENTITY = /^@agentsea\/[a-z0-9][a-z0-9._-]*$/;
+/** A kit-bound SkillX package: `@agentkit/<slug>`. */
+export const KIT_IDENTITY_PATTERN = new RegExp(`^@${RESERVED_PUBLISHER}/[a-z0-9][a-z0-9._-]*$`);
 const VERSION =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?$/;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
@@ -65,8 +67,8 @@ function structure(obj: JsonObject): string | null {
   if (keys.length !== FIELDS.length || keys.some((k, i) => k !== FIELDS[i]))
     return 'members differ from skillx.kit-binding/v1';
   if (obj.schemaVersion !== KIT_BINDING_SCHEMA) return 'unsupported schemaVersion';
-  if (typeof obj.identity !== 'string' || !IDENTITY.test(obj.identity))
-    return 'identity is not an @agentsea/<slug> name';
+  if (typeof obj.identity !== 'string' || !KIT_IDENTITY_PATTERN.test(obj.identity))
+    return `identity is not an @${RESERVED_PUBLISHER}/<slug> name`;
   if (typeof obj.version !== 'string' || !VERSION.test(obj.version)) return 'version is not SemVer';
   for (const field of ['releaseDigest', 'manifestDigest'] as const) {
     if (typeof obj[field] !== 'string' || !DIGEST.test(obj[field] as string)) return `${field} is not sha256:<hex>`;

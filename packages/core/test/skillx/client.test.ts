@@ -71,7 +71,7 @@ describe('SkillX manifest reads', () => {
 
   it('refuses reserved identities, bad selectors and unpinned locks before any request', async () => {
     const { client: c, calls } = client(manifestRoute);
-    expect((await failure(c.getManifest({ identity: '@agentsea/plan', version: '1.0.0' }))).code).toBe(
+    expect((await failure(c.getManifest({ identity: '@agentkit/plan', version: '1.0.0' }))).code).toBe(
       'identity.reserved_publisher',
     );
     expect((await failure(c.getManifest({ identity: IDENTITY, version: '01.2' }))).code).toBe('source.not_found');
@@ -219,7 +219,7 @@ describe('SkillX catalog search', () => {
       () =>
         json({
           results: [
-            { slug: 'lint', name: 'Lint‮', identity: '@agentsea/lint', body: 'never decoded', is_paid: true },
+            { slug: 'lint', name: 'Lint‮', identity: '@agentkit/lint', body: 'never decoded', is_paid: true },
             { slug: 'fmt', name: 'Format', identity: '@alice/fmt', isPaid: true, riskLabel: 'review' },
           ],
         }),

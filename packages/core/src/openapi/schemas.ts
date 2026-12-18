@@ -818,7 +818,7 @@ export const KitSyncView = z.object({
   skills: z
     .array(
       z.object({
-        identity: z.string().describe('The bound SkillX package, `@agentsea/<slug>`'),
+        identity: z.string().describe('The bound SkillX package, `@agentkit/<slug>`'),
         version: z.string(),
         releaseDigest: z.string(),
         uri: z.string().describe("The skill's SKILL.md URI, `skill://agentsea/<slug>/SKILL.md`"),

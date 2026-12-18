@@ -17226,7 +17226,7 @@ components:
                   properties:
                     identity:
                       type: string
-                      description: "The bound SkillX package, `@agentsea/<slug>`"
+                      description: "The bound SkillX package, `@agentkit/<slug>`"
                     version:
                       type: string
                     releaseDigest:

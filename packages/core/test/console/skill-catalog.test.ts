@@ -15,7 +15,7 @@ describe('Console SkillX discovery', () => {
           2,
           {},
           '../invalid',
-          '@agentsea/kit',
+          '@agentkit/kit',
           '@acme/ak-kit',
           '@Acme/notes',
           PACKAGE,
@@ -99,7 +99,7 @@ describe('Console SkillX discovery', () => {
 
   it('refuses reserved kits and invalid queries locally, and reports outages separately', async () => {
     const registry = await createLibraryRegistry();
-    expect((await readCatalog(new URLSearchParams({ identity: '@agentsea/kit' }), registry.client)).status).toBe(403);
+    expect((await readCatalog(new URLSearchParams({ identity: '@agentkit/kit' }), registry.client)).status).toBe(403);
     expect((await readCatalog(new URLSearchParams({ q: 'arbitrary?$' }), registry.client)).status).toBe(400);
     expect(registry.calls).toHaveLength(0);
     registry.state.offline = true;
@@ -110,7 +110,7 @@ describe('Console SkillX discovery', () => {
     const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
       Response.json({
         result: {
-          skills: [PACKAGE, '@agentsea/kit', '../invalid'].map((name) => ({
+          skills: [PACKAGE, '@agentkit/kit', '../invalid'].map((name) => ({
             _meta: { 'sh.skillx/release': { package: name } },
           })),
           nextCursor: 'page2',
@@ -150,7 +150,7 @@ describe('Console SkillX discovery', () => {
     vi.stubGlobal('fetch', async () => Response.json({ results: [] }));
     const url = new URL('https://console.test/console/skill-catalog?q=plan');
     expect(await (await skillCatalog(url)).json()).toMatchObject({
-      starter: { identity: '@agentsea/plan', version: '0.1.0' },
+      starter: { identity: '@bestagentkits/plan', version: '0.1.0' },
     });
     expect(await (await skillCatalog(url, 'https://registry.example.com')).json()).not.toHaveProperty('starter');
     url.searchParams.set('q', 'css');
@@ -163,7 +163,7 @@ describe('Console SkillX discovery', () => {
     });
     const response = await skillCatalog(new URL('https://console.test/console/skill-catalog?q=plan'));
     expect(await response.json()).toMatchObject({
-      starter: { identity: '@agentsea/plan' },
+      starter: { identity: '@bestagentkits/plan' },
       searchUnavailable: true,
       listings: [],
     });
