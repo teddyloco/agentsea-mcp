@@ -1,155 +1,95 @@
-/**
- * Static content-hashed build script for @agentsea/mcp-console.
- * Bundles src/main.tsx + src/styles.css using esbuild into dist/app.<hash>.{js,css},
- * emits strict-CSP dist/index.html (zero inline script/style, zero external URLs),
- * and emits dist/manifest.js + dist/manifest.d.ts exporting CONSOLE_MANIFEST and CONSOLE_CSP.
- */
+// Builds the web console into one generated module (generated/console-assets.js) holding the HTML
+// shell and the content-hashed script and stylesheet. Runtime adapters import that module, so the
+// Worker and the Node bundle serve identical bytes from memory; nothing is fetched from a CDN.
+// Same inputs give the same output (esbuild is deterministic and keys are written sorted).
+import { createHash } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
 
-import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+const ROOT = dirname(fileURLToPath(import.meta.url));
+export const ASSETS_MODULE = join(ROOT, 'generated', 'console-assets.js');
+const BANNER =
+  '/*! AgentSea MCP console, Apache-2.0. Bundles Preact (https://preactjs.com), MIT License, Copyright (c) 2015-present Jason Miller. */';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const distDir = resolve(__dirname, "dist");
-const templatePath = resolve(__dirname, "index.html");
+const CONTENT_TYPES = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 
-export const CONSOLE_CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const sri = (text) => `sha384-${createHash('sha384').update(text).digest('base64')}`;
+const escapeAttr = (text) => text.replace(/[&"<>]/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
-function sha256Hex(buf) {
-  return createHash("sha256").update(buf).digest("hex");
-}
-
-function cleanStaleDist(dir) {
-  mkdirSync(dir, { recursive: true });
-  for (const entry of readdirSync(dir)) {
-    if (
-      entry.startsWith("app.") ||
-      entry === "index.html" ||
-      entry === "manifest.js" ||
-      entry === "manifest.d.ts"
-    ) {
-      rmSync(join(dir, entry), { force: true });
-    }
+/** Builds the bundle and writes the assets module; returns the file names and their sizes. */
+export async function buildConsole({ outFile = ASSETS_MODULE, log = console.log } = {}) {
+  const result = await build({
+    absWorkingDir: ROOT,
+    entryPoints: { app: 'src/app/main.tsx' },
+    bundle: true,
+    write: false,
+    outdir: 'out',
+    entryNames: '[name]-[hash]',
+    format: 'esm',
+    platform: 'browser',
+    target: ['es2022', 'chrome111', 'firefox115', 'safari16.4'],
+    minify: true,
+    jsx: 'automatic',
+    jsxImportSource: 'preact',
+    legalComments: 'eof',
+    banner: { js: BANNER, css: BANNER },
+    charset: 'utf8',
+    logLevel: 'warning',
+  });
+  const files = {};
+  let script;
+  let style;
+  for (const output of result.outputFiles) {
+    const name = output.path.slice(output.path.lastIndexOf('/') + 1);
+    const ext = name.slice(name.lastIndexOf('.'));
+    const contentType = CONTENT_TYPES[ext];
+    if (!contentType) throw new Error(`Unexpected console build output: ${name}`);
+    files[name] = { contentType, body: output.text };
+    if (ext === '.js') script = name;
+    else style = name;
   }
-}
-
-function verifyStrictHtml(html) {
-  if (/<style[\s>]/i.test(html)) {
-    throw new Error("Strict CSP build violation: inline <style> tag detected in dist/index.html");
-  }
-  if (/\sstyle\s*=/i.test(html)) {
-    throw new Error("Strict CSP build violation: inline style attribute detected in dist/index.html");
-  }
-  const scriptMatches = html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi);
-  for (const match of scriptMatches) {
-    const attrs = match[1] ?? "";
-    const body = (match[2] ?? "").trim();
-    if (!/\bsrc\s*=/i.test(attrs) || body.length > 0) {
-      throw new Error("Strict CSP build violation: inline <script> detected in dist/index.html");
-    }
-  }
-  if (/https?:\/\/|\/\//i.test(html)) {
-    throw new Error("Strict CSP build violation: external URL detected in dist/index.html");
-  }
-}
-
-async function runBuild() {
-  cleanStaleDist(distDir);
-
-  const [jsResult, cssResult] = await Promise.all([
-    build({
-      entryPoints: [resolve(__dirname, "src/main.tsx")],
-      bundle: true,
-      format: "esm",
-      platform: "browser",
-      target: ["es2022"],
-      jsx: "automatic",
-      jsxImportSource: "preact",
-      minify: true,
-      sourcemap: false,
-      write: false,
-      legalComments: "none",
-    }),
-    build({
-      entryPoints: [resolve(__dirname, "src/styles.css")],
-      bundle: true,
-      minify: true,
-      sourcemap: false,
-      write: false,
-      legalComments: "none",
-    }),
-  ]);
-
-  const jsBytes = jsResult.outputFiles[0].contents;
-  const cssBytes = cssResult.outputFiles[0].contents;
-
-  const jsSha256 = sha256Hex(jsBytes);
-  const cssSha256 = sha256Hex(cssBytes);
-
-  const jsFilename = `app.${jsSha256.slice(0, 12)}.js`;
-  const cssFilename = `app.${cssSha256.slice(0, 12)}.css`;
-
-  writeFileSync(join(distDir, jsFilename), jsBytes);
-  writeFileSync(join(distDir, cssFilename), cssBytes);
-
-  const template = readFileSync(templatePath, "utf8");
-  const html = template
-    .replace("{{APP_CSS}}", `/console/${cssFilename}`)
-    .replace("{{APP_JS}}", `/console/${jsFilename}`);
-
-  verifyStrictHtml(html);
-
-  const htmlBytes = Buffer.from(html, "utf8");
-  const htmlSha256 = sha256Hex(htmlBytes);
-  writeFileSync(join(distDir, "index.html"), htmlBytes);
-
-  const manifest = {
-    version: "1.0.0",
-    csp: CONSOLE_CSP,
-    entrypoint: "index.html",
-    js: jsFilename,
-    css: cssFilename,
-    assets: {
-      "index.html": {
-        file: "index.html",
-        urlPath: "/console/",
-        sha256: htmlSha256,
-        bytes: htmlBytes.byteLength,
-        contentType: "text/html; charset=utf-8",
-        immutable: false,
-      },
-      [jsFilename]: {
-        file: jsFilename,
-        urlPath: `/console/${jsFilename}`,
-        sha256: jsSha256,
-        bytes: jsBytes.byteLength,
-        contentType: "application/javascript; charset=utf-8",
-        immutable: true,
-      },
-      [cssFilename]: {
-        file: cssFilename,
-        urlPath: `/console/${cssFilename}`,
-        sha256: cssSha256,
-        bytes: cssBytes.byteLength,
-        contentType: "text/css; charset=utf-8",
-        immutable: true,
-      },
-    },
-  };
-
-  const manifestJs = `// Auto-generated by packages/console/build.mjs — do not edit manually.\nexport const CONSOLE_CSP = ${JSON.stringify(CONSOLE_CSP)};\nexport const CONSOLE_MANIFEST = Object.freeze(${JSON.stringify(manifest, null, 2)});\nexport default CONSOLE_MANIFEST;\n`;
-
-  const manifestDts = `export interface ConsoleAssetEntry {\n  readonly file: string;\n  readonly urlPath: string;\n  readonly sha256: string;\n  readonly bytes: number;\n  readonly contentType: string;\n  readonly immutable: boolean;\n}\nexport interface ConsoleManifest {\n  readonly version: string;\n  readonly csp: string;\n  readonly entrypoint: string;\n  readonly js: string;\n  readonly css: string;\n  readonly assets: Readonly<Record<string, ConsoleAssetEntry>>;\n}\nexport declare const CONSOLE_CSP: string;\nexport declare const CONSOLE_MANIFEST: ConsoleManifest;\nexport default CONSOLE_MANIFEST;\n`;
-
-  writeFileSync(join(distDir, "manifest.js"), manifestJs, "utf8");
-  writeFileSync(join(distDir, "manifest.d.ts"), manifestDts, "utf8");
-
-  console.log(
-    `[mcp-console] built dist/index.html (${htmlBytes.byteLength}B), ${jsFilename} (${jsBytes.byteLength}B), ${cssFilename} (${cssBytes.byteLength}B)`
+  if (!script || !style) throw new Error('The console build must emit one script and one stylesheet');
+  const index = [
+    '<!doctype html>',
+    '<html lang="en">',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<meta name="referrer" content="no-referrer">',
+    '<meta name="color-scheme" content="light dark">',
+    '<title>AgentSea MCP Console</title>',
+    '<link rel="icon" href="data:,">',
+    `<link rel="stylesheet" href="/console/assets/${style}" integrity="${escapeAttr(sri(files[style].body))}">`,
+    `<script type="module" src="/console/assets/${script}" integrity="${escapeAttr(sri(files[script].body))}"></script>`,
+    '</head>',
+    '<body>',
+    '<noscript>The AgentSea MCP console needs JavaScript. The REST API under /api/v1 works without it.</noscript>',
+    '<div id="app"></div>',
+    '</body>',
+    '</html>',
+    '',
+  ].join('\n');
+  const sorted = Object.fromEntries(
+    Object.keys(files)
+      .sort()
+      .map((name) => [name, files[name]]),
   );
+  mkdirSync(dirname(outFile), { recursive: true });
+  writeFileSync(
+    outFile,
+    `// Generated by packages/console/build.mjs. Do not edit.\nexport default ${JSON.stringify({ index, files: sorted })};\n`,
+  );
+  const sizes = Object.fromEntries(Object.entries(sorted).map(([name, file]) => [name, Buffer.byteLength(file.body)]));
+  log(
+    `console: ${Object.entries(sizes)
+      .map(([name, bytes]) => `${name} ${(bytes / 1024).toFixed(1)} KiB`)
+      .join(', ')}`,
+  );
+  return { script, style, sizes };
 }
 
-await runBuild();
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  await buildConsole();
+}

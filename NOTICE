@@ -1,7 +1,18 @@
-AgentSea MCP Gateway (@agentsea/mcp-gateway)
-Copyright 2026 AgentSea (https://agentsea.space)
+AgentSea MCP Gateway
+Copyright (c) 2026 AgentSea (https://agentsea.space)
+Power by AgentSea with love
 
-This product includes software developed by AgentSea (https://agentsea.space).
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
-Licensed under the Apache License, Version 2.0 (the "License").
-See LICENSE for the full license text and TRADEMARKS.md for trademark guidelines.
+Notice of Modifications (Apache License 2.0, Section 4(b) and 4(d)):
+- Adapted and rebranded by AgentSea as AgentSea MCP Gateway (@agentsea-mcp/*).
+- Removed third-party vendor-specific modules, hosted infrastructure identifiers,
+  OAuth client IDs, and external trademark references.
+- Standardized self-hosting, Cloudflare Workers, and Node.js deployment templates
+  for AgentSea environments (https://agentsea.space).
+
+Third-party open-source dependencies retain their respective licenses and copyright
+notices in package manifests, including:
+- Preact (MIT License, Copyright (c) 2015-present Jason Miller)
+- @modelcontextprotocol/server and @modelcontextprotocol/client (MIT License)
+- hono, jose, zod, @cfworker/json-schema (MIT License)

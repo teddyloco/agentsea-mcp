@@ -1,50 +1,80 @@
-# AgentSea MCP Gateway — Mode A Personal Self-Host Compose (https://mcp.agentsea.space)
-# Override secrets via .env or compose.override.yaml before exposing beyond localhost.
-
+# Self-host the gateway with Docker Compose: `docker compose up -d --build`.
+# The port is published on loopback only. For remote clients, put a TLS reverse proxy in front and
+# set MCP_RESOURCE_URL to the public https URL it serves. Put variables in a `.env` file next to
+# this one and never commit it. Empty values count as unset. Needs Docker Compose 2.24+ (optional
+# env_file). AUTH_MODE=disabled is refused here: the container binds a non-loopback address.
 services:
-  mcp-gateway:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: agentsea/mcp-gateway:1.0.0
+  agentsea-mcp:
+    build: .
+    image: agentsea-mcp:local
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8787:8787"
+      - "127.0.0.1:${AGENTSEA_MCP_PORT:-8787}:8787"
+    # Every variable in .env reaches the container; the list below adds defaults and documents the
+    # supported settings. SKILLX_TOKEN is deliberately absent: the gateway refuses it.
+    env_file:
+      - path: .env
+        required: false
     environment:
-      AUTH_MODE: "${AUTH_MODE:-personal}"
-      HOST: "0.0.0.0"
+      # Process settings are pinned: they must match the published port, the healthcheck and the
+      # /data volume, so a value in .env cannot override them. AGENTSEA_MCP_PORT moves the port.
       PORT: "8787"
-      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-http://127.0.0.1:8787}"
-      PERSONAL_ACCESS_TOKEN: "${PERSONAL_ACCESS_TOKEN:-agentsea-personal-token-replace-me}"
-      GATEWAY_OWNER_SUBJECT: "${GATEWAY_OWNER_SUBJECT:-owner}"
-      DATABASE_PATH: "/app/data/gateway.db"
-      ARTIFACTS_DIR: "/app/data/artifacts"
-      VAULT_KEYRING_JSON: '${VAULT_KEYRING_JSON:-[{"keyId":"k1","keyMaterial":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}]}'
-      VAULT_ACTIVE_KEY_ID: "${VAULT_ACTIVE_KEY_ID:-k1}"
-      AGS_SHIELD_URL: "${AGS_SHIELD_URL:-}"
-      AGS_SHIELD_TOKEN: "${AGS_SHIELD_TOKEN:-}"
-      CONSOLE_ENABLED: "${CONSOLE_ENABLED:-true}"
-      KIT_SKILLS_ENABLED: "${KIT_SKILLS_ENABLED:-false}"
-      KIT_SKILLS_LEASE_SECONDS: "${KIT_SKILLS_LEASE_SECONDS:-900}"
+      AGENTSEA_MCP_HOST: 0.0.0.0
+      DATABASE_PATH: /data/agentsea-mcp.db
+      MCP_RESOURCE_URL: ${MCP_RESOURCE_URL:-http://127.0.0.1:${AGENTSEA_MCP_PORT:-8787}/mcp}
+      OAUTH_ISSUER: ${OAUTH_ISSUER:-https://agentsea.space}
+      OAUTH_JWKS_URL: ${OAUTH_JWKS_URL:-}
+      AUTH_MODE: ${AUTH_MODE:-required}
+      # Set to your own AgentSea user id (the `sub` of your access token, shown by server_info as
+      # principal.subject) so this instance accepts only your tokens. It applies only to presented
+      # tokens: keep AUTH_MODE=required, since with optional a refused caller still reaches the
+      # anonymous capabilities, and with disabled the pin has no effect.
+      GATEWAY_OWNER_SUBJECT: ${GATEWAY_OWNER_SUBJECT:-}
+      GATEWAY_VERIFICATION_TOKENS: ${GATEWAY_VERIFICATION_TOKENS:-}
+      # Where a person decides a held call; defaults to the AgentSea page for the hosted gateway.
+      APPROVAL_PAGE_URL: ${APPROVAL_PAGE_URL:-}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      DEPLOY_ENV: ${DEPLOY_ENV:-self-hosted}
+      MODULES: ${MODULES:-}
+      # true serves the observability tools and /api/v1/observability (needs gateway in MODULES and
+      # an authorization server that issues observability:read).
+      OBSERVABILITY_ENABLED: ${OBSERVABILITY_ENABLED:-}
+      # Days the purge keeps security audit (default 90) and diagnostic (default 7) records.
+      AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-}
+      DIAGNOSTIC_RETENTION_DAYS: ${DIAGNOSTIC_RETENTION_DAYS:-}
+      # Product analytics stays off unless you set true; no receiver exists, so nothing is sent.
+      PRODUCT_ANALYTICS_OPT_IN: ${PRODUCT_ANALYTICS_OPT_IN:-}
+      # Prefer DATA_ENCRYPTION_KEYS_FILE with a Docker secret: the plain variable shows in `docker inspect`.
+      DATA_ENCRYPTION_KEYS: ${DATA_ENCRYPTION_KEYS:-}
+      DATA_ENCRYPTION_KEYS_FILE: ${DATA_ENCRYPTION_KEYS_FILE:-}
+      DATA_ENCRYPTION_KEY_ID: ${DATA_ENCRYPTION_KEY_ID:-}
+      UPSTREAM_REQUIRE_TOOL_APPROVAL: ${UPSTREAM_REQUIRE_TOOL_APPROVAL:-}
+      UPSTREAM_ALLOW_PRIVATE_NETWORKS: ${UPSTREAM_ALLOW_PRIVATE_NETWORKS:-}
+      SKILLX_PACKAGES: ${SKILLX_PACKAGES:-}
+      SKILLX_BASE_URL: ${SKILLX_BASE_URL:-}
+      SKILL_LIBRARY_ENABLED: ${SKILL_LIBRARY_ENABLED:-}
+      APP_VERSION: ${APP_VERSION:-}
+      APP_COMMIT: ${APP_COMMIT:-}
+    # To read the keyring from a Docker secret, uncomment and set
+    # DATA_ENCRYPTION_KEYS_FILE=/run/secrets/agentsea_mcp_keys (and the top-level `secrets:` below).
+    # secrets:
+    #   - agentsea_mcp_keys
     volumes:
-      - gateway_data:/app/data
-    read_only: false
+      - agentsea-mcp-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "fetch('http://127.0.0.1:8787/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
-        ]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
+    # Longer than the server's own drain window, so SIGTERM finishes before SIGKILL.
+    stop_grace_period: 15s
 
 volumes:
-  gateway_data: {}
+  agentsea-mcp-data:
+
+# secrets:
+#   agentsea_mcp_keys:
+#     file: ./agentsea-mcp-keys.json  # readable by UID 1000 (chown 1000, chmod 0400); never commit it

@@ -1,327 +1,178 @@
+import type { AddressInfo } from 'node:net';
+import { configWarnings } from '@agentsea-mcp/core';
+import { type Http2Bindings, type HttpBindings, serve } from '@hono/node-server';
+import { rememberClientAddress } from './client-address.js';
+import { createNodeGateway } from './gateway.js';
+import { createInFlightTracker } from './in-flight.js';
+import { isLoopbackBind, parseNodeOptions, withoutEmptyValues } from './options.js';
+
+/** In-flight requests get this long to finish on shutdown before their sockets are closed. */
+export const SHUTDOWN_GRACE_MS = 8_000;
 /**
- * Node.js >=22 HTTP server adapter for @agentsea/mcp-gateway.
- * Uses @hono/node-server with strict-CSP static serving for /console/*,
- * traversal-hardened filesystem resolution, and graceful shutdown.
+ * After the sockets are closed, handlers still awaiting upstream I/O get this long to finish their
+ * audit and state writes before the database closes. Grace plus drain stays under the 15 s
+ * `stop_grace_period` in compose.yaml.
  */
+export const SHUTDOWN_DRAIN_MS = 5_000;
+/**
+ * How often the gateway module's scheduled maintenance runs (as the Worker cron does): expired audit
+ * and rate limit data is purged and due upstream catalogs are refreshed.
+ */
+export const PURGE_INTERVAL_MS = 15 * 60_000;
 
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import type { Server as HttpServer } from "node:http";
-import type { AddressInfo } from "node:net";
-import { dirname, extname, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createAdaptorServer, type HttpBindings, type Http2Bindings, type ServerType } from "@hono/node-server";
-import { createUuidV7, GatewayError, type Handler } from "@agentsea/mcp-gateway";
-
-export const CONSOLE_STRICT_CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
-
-const HASHED_ASSET_PATTERN = /^app\.[a-f0-9]{8,64}\.(?:js|css)$/;
-const UNSAFE_RAW_SEGMENT_PATTERN = /(?:^|\/)\.\.(?:\/|$)|%2e|%2f|%5c|%00|\\|\0/i;
-
-const MIME_BY_EXT: Readonly<Record<string, string>> = Object.freeze({
-  ".html": "text/html; charset=utf-8",
-  ".js": "application/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".json": "application/json; charset=utf-8",
-  ".png": "image/png",
-  ".ico": "image/x-icon",
-});
-
-export interface NodeServerOptions {
-  host?: string;
-  port?: number;
-  handler: Handler;
-  consoleDistDir?: string;
-  consoleEnabled?: boolean;
-  registerSignals?: boolean;
-}
-
-export interface NodeServerHandle {
-  readonly server: ServerType;
-  readonly host: string;
-  readonly port: number;
-  readonly url: string;
+export interface RunningServer {
+  /** Base URL the server listens on, e.g. `http://127.0.0.1:8787`. */
+  url: string;
+  port: number;
+  /**
+   * Stops accepting connections, lets in-flight requests finish (bounded by {@link SHUTDOWN_GRACE_MS}
+   * and {@link SHUTDOWN_DRAIN_MS}), then closes the database. Idempotent.
+   */
   close(): Promise<void>;
 }
 
-export function resolveDefaultConsoleDistDir(): string {
-  const here = dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    resolve(here, "../../../packages/console/dist"),
-    resolve(here, "../../../../packages/console/dist"),
-    resolve(process.cwd(), "packages/console/dist"),
-  ];
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  return candidates[0];
+export interface StartOptions {
+  /** Where non-fatal warnings go; defaults to `console.warn` (stderr). */
+  warn?: (message: string) => void;
+  /** Scheduled maintenance interval in ms; defaults to {@link PURGE_INTERVAL_MS} (tests shorten it). */
+  purgeIntervalMs?: number;
 }
 
-function buildConsoleSecurityHeaders(contentType: string, immutable: boolean): Headers {
-  const headers = new Headers({
-    "Content-Type": contentType,
-    "Content-Security-Policy": CONSOLE_STRICT_CSP,
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-    "Referrer-Policy": "no-referrer",
-    "Cross-Origin-Resource-Policy": "same-origin",
-    "Cache-Control": immutable ? "public, max-age=31536000, immutable" : "no-store",
-  });
-  return headers;
-}
+type Server = ReturnType<typeof serve>;
 
-function extractRawPathname(rawTarget: string): string {
-  const qIndex = rawTarget.indexOf("?");
-  const hIndex = rawTarget.indexOf("#");
-  let end = rawTarget.length;
-  if (qIndex !== -1 && qIndex < end) {
-    end = qIndex;
-  }
-  if (hIndex !== -1 && hIndex < end) {
-    end = hIndex;
-  }
-  return rawTarget.slice(0, end);
-}
-
-function createErrorResponse(err: GatewayError, extraHeaders?: Record<string, string>): Response {
-  const traceId = createUuidV7();
-  const headers = new Headers({
-    "Content-Type": "application/json; charset=utf-8",
-    "Content-Security-Policy": CONSOLE_STRICT_CSP,
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-    ...(extraHeaders ?? {}),
-  });
-  return new Response(JSON.stringify(err.toEnvelope(traceId)), {
-    status: err.httpStatus,
-    headers,
-  });
-}
-
-function serveConsoleRequest(
-  request: Request,
-  rawPathname: string,
-  consoleDistDir: string
-): Response {
-  if (request.method !== "GET" && request.method !== "HEAD") {
-    return new Response(
-      JSON.stringify({
-        error: {
-          code: "method_not_allowed",
-          message: "Console only accepts GET and HEAD requests",
-          traceId: createUuidV7(),
-        },
-      }),
-      {
-        status: 405,
-        headers: {
-          "Content-Type": "application/json; charset=utf-8",
-          Allow: "GET, HEAD",
-          "Content-Security-Policy": CONSOLE_STRICT_CSP,
-          "X-Content-Type-Options": "nosniff",
-        },
-      }
+/**
+ * Builds the gateway from the environment and serves it over HTTP. Resolves once the socket is
+ * listening; rejects on invalid configuration or a bind failure, leaving nothing open.
+ */
+export async function startNodeServer(
+  env: Record<string, string | undefined>,
+  startOptions: StartOptions = {},
+): Promise<RunningServer> {
+  const warn = startOptions.warn ?? ((message: string) => console.warn(message));
+  const options = parseNodeOptions(env);
+  const loopbackBind = isLoopbackBind(options.hostname);
+  // parseConfig limits AUTH_MODE=disabled to a loopback MCP_RESOURCE_URL, but the Host header is
+  // client-controlled: on a non-loopback socket anyone who can reach it could claim that host.
+  if (!loopbackBind && withoutEmptyValues(env).AUTH_MODE?.trim() === 'disabled') {
+    throw new Error(
+      `AUTH_MODE=disabled requires a loopback bind address; AGENTSEA_MCP_HOST is ${options.hostname}. ` +
+        'Use AUTH_MODE=optional or required, or bind to 127.0.0.1.',
     );
   }
-
-  if (UNSAFE_RAW_SEGMENT_PATTERN.test(rawPathname)) {
-    return createErrorResponse(
-      new GatewayError("BAD_REQUEST", "Invalid console asset path")
-    );
-  }
-
-  let relSubpath = rawPathname === "/console" ? "" : rawPathname.slice("/console/".length);
+  const inFlight = createInFlightTracker();
+  const gateway = await createNodeGateway(env, { trackWork: (work) => inFlight.hold(work) });
+  let server: Server;
+  let address: AddressInfo;
   try {
-    relSubpath = decodeURIComponent(relSubpath);
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : "invalid encoding";
-    return createErrorResponse(
-      new GatewayError("BAD_REQUEST", `Malformed percent-encoding in console path: ${detail}`)
+    ({ server, address } = await new Promise<{ server: Server; address: AddressInfo }>((resolve, reject) => {
+      // Keep the platform Request/Response: the MCP SDK and the core build standard ones.
+      const handle = inFlight.track((request) => gateway.app.fetch(request));
+      const created = serve(
+        {
+          fetch: (request, bindings: HttpBindings | Http2Bindings) => {
+            rememberClientAddress(request, bindings.incoming.socket.remoteAddress);
+            return handle(request);
+          },
+          port: options.port,
+          hostname: options.hostname,
+          overrideGlobalObjects: false,
+        },
+        (info) => resolve({ server: created, address: info }),
+      );
+      created.once('error', reject);
+    }));
+  } catch (error) {
+    gateway.close();
+    throw error;
+  }
+  for (const message of configWarnings(gateway.config)) warn(`agentsea-mcp: ${message}`);
+  if (!loopbackBind) {
+    warn(
+      `agentsea-mcp is listening on non-loopback address ${options.hostname}: other machines or containers ` +
+        'that can reach this port can connect. Expected in a container that publishes the port on loopback; ' +
+        'otherwise set AGENTSEA_MCP_HOST=127.0.0.1 or put a TLS reverse proxy in front.',
     );
   }
 
-  if (
-    relSubpath.includes("..") ||
-    relSubpath.includes("\\") ||
-    relSubpath.includes("\0") ||
-    relSubpath.startsWith("/")
-  ) {
-    return createErrorResponse(
-      new GatewayError("BAD_REQUEST", "Path traversal rejected")
-    );
-  }
-
-  if (!existsSync(consoleDistDir)) {
-    return createErrorResponse(
-      new GatewayError("NOT_FOUND", "Console static bundle not found")
-    );
-  }
-
-  const realRoot = realpathSync(consoleDistDir);
-  const requestedFile = relSubpath === "" ? "index.html" : relSubpath;
-
-  // Never serve dotfiles or TypeScript declaration files.
-  const segments = requestedFile.split("/");
-  if (
-    segments.some((seg) => seg === "" || seg.startsWith(".") || seg === "..") ||
-    requestedFile.endsWith(".d.ts") ||
-    requestedFile === "manifest.js"
-  ) {
-    return createErrorResponse(new GatewayError("NOT_FOUND", "Console asset not found"));
-  }
-
-  const candidatePath = resolve(realRoot, requestedFile);
-  if (candidatePath !== realRoot && !candidatePath.startsWith(realRoot + sep)) {
-    return createErrorResponse(new GatewayError("BAD_REQUEST", "Path traversal rejected"));
-  }
-
-  let realTarget: string;
-  try {
-    realTarget = realpathSync(candidatePath);
-  } catch (err) {
-    const code = err && typeof err === "object" && "code" in err ? String(err.code) : "ENOENT";
-    if (code === "ENOENT" || code === "ENOTDIR") {
-      return createErrorResponse(new GatewayError("NOT_FOUND", "Console asset not found"));
-    }
-    return createErrorResponse(
-      new GatewayError("INTERNAL_ERROR", `Failed to resolve console asset (${code})`)
-    );
-  }
-
-  if (realTarget !== realRoot && !realTarget.startsWith(realRoot + sep)) {
-    return createErrorResponse(new GatewayError("BAD_REQUEST", "Symlink escape rejected"));
-  }
-
-  const stats = statSync(realTarget);
-  if (!stats.isFile()) {
-    return createErrorResponse(new GatewayError("NOT_FOUND", "Console asset not found"));
-  }
-
-  const ext = extname(realTarget).toLowerCase();
-  const contentType = MIME_BY_EXT[ext];
-  if (!contentType) {
-    return createErrorResponse(new GatewayError("NOT_FOUND", "Unsupported console asset type"));
-  }
-
-  const immutable = HASHED_ASSET_PATTERN.test(requestedFile);
-  const headers = buildConsoleSecurityHeaders(contentType, immutable);
-  const bytes = readFileSync(realTarget);
-  headers.set("Content-Length", String(bytes.byteLength));
-
-  return new Response(request.method === "HEAD" ? null : bytes, {
-    status: 200,
-    headers,
-  });
-}
-
-function isConsolePath(pathname: string): boolean {
-  return pathname === "/console" || pathname.startsWith("/console/");
-}
-
-export async function createNodeServer(options: NodeServerOptions): Promise<NodeServerHandle> {
-  const host = options.host ?? "127.0.0.1";
-  const requestedPort = options.port ?? 8787;
-  const consoleEnabled = options.consoleEnabled ?? true;
-  const consoleDistDir = options.consoleDistDir ?? resolveDefaultConsoleDistDir();
-
-  const fetchAdapter = async (
-    request: Request,
-    env: HttpBindings | Http2Bindings
-  ): Promise<Response> => {
-    const rawTarget = "incoming" in env && env.incoming.url ? env.incoming.url : request.url;
-    const rawPathname = rawTarget.startsWith("http://") || rawTarget.startsWith("https://")
-      ? extractRawPathname(new URL(rawTarget).pathname)
-      : extractRawPathname(rawTarget);
-
-    if (isConsolePath(rawPathname)) {
-      if (!consoleEnabled) {
-        return createErrorResponse(new GatewayError("NOT_FOUND", "Console is disabled"));
-      }
-      return serveConsoleRequest(request, rawPathname, consoleDistDir);
-    }
-
-    const parsedPathname = new URL(request.url).pathname;
-    if (isConsolePath(parsedPathname)) {
-      if (!consoleEnabled) {
-        return createErrorResponse(new GatewayError("NOT_FOUND", "Console is disabled"));
-      }
-      return serveConsoleRequest(request, parsedPathname, consoleDistDir);
-    }
-
-    return options.handler(request);
-  };
-
-  const server = createAdaptorServer({
-    fetch: fetchAdapter,
-    hostname: host,
-    overrideGlobalObjects: false,
-  });
-
-  await new Promise<void>((resolveListen, rejectListen) => {
-    const onError = (err: Error): void => {
-      server.off("listening", onListening);
-      rejectListen(err);
-    };
-    const onListening = (): void => {
-      server.off("error", onError);
-      resolveListen();
-    };
-    server.once("error", onError);
-    server.once("listening", onListening);
-    server.listen(requestedPort, host);
-  });
-
-  const addr = server.address() as AddressInfo | null;
-  const actualPort = addr && typeof addr === "object" ? addr.port : requestedPort;
-  const displayHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
-  const url = `http://${displayHost}:${actualPort}`;
-
-  let closed = false;
-  let signalCleanup: (() => void) | undefined;
-
-  const close = async (): Promise<void> => {
-    if (closed) {
-      return;
-    }
-    closed = true;
-    signalCleanup?.();
-    signalCleanup = undefined;
-
-    await new Promise<void>((resolveClose, rejectClose) => {
-      const httpServer = server as HttpServer;
-      if (typeof httpServer.closeIdleConnections === "function") {
-        httpServer.closeIdleConnections();
-      }
-      server.close((err?: Error) => {
-        if (err && (err as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING") {
-          rejectClose(err);
-          return;
-        }
-        resolveClose();
+  // Scheduled maintenance for the gateway module, the same run the Worker cron makes (purge, then
+  // catalog refresh): one run at start, then on an interval that never keeps the process alive.
+  // Runs never overlap, and errors are logged by name only.
+  let maintaining: Promise<void> | undefined;
+  const maintain = () => {
+    if (!gateway.runScheduled || maintaining) return;
+    maintaining = gateway
+      .runScheduled()
+      .then(
+        (result) => {
+          if (result.failed.length > 0) {
+            warn(`agentsea-mcp scheduled gateway maintenance failed: ${result.failed.join(', ')}`);
+          }
+        },
+        (error: unknown) => warn(`agentsea-mcp scheduled gateway maintenance failed: ${errorName(error)}`),
+      )
+      .finally(() => {
+        maintaining = undefined;
       });
+  };
+  const maintenanceTimer = gateway.runScheduled
+    ? setInterval(maintain, startOptions.purgeIntervalMs ?? PURGE_INTERVAL_MS)
+    : undefined;
+  maintenanceTimer?.unref();
+  maintain();
+
+  let closing: Promise<void> | undefined;
+  const close = () => {
+    clearInterval(maintenanceTimer);
+    closing ??= new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if ('closeAllConnections' in server) server.closeAllConnections();
+      }, SHUTDOWN_GRACE_MS);
+      timer.unref();
+      server.close((error) => {
+        clearTimeout(timer);
+        // Sockets are gone, but a handler or a tool call whose stream was cancelled may still be
+        // finishing upstream I/O and its audit write; both are counted until they settle. A
+        // maintenance run gets the same drain window: a catalog refresh can take far longer, and
+        // one cut short only fails its connection's refresh, whose lease then expires on its own.
+        void Promise.all([inFlight.idle(SHUTDOWN_DRAIN_MS), settlesWithin(maintaining, SHUTDOWN_DRAIN_MS)]).then(
+          ([drained, maintained]) => {
+            if (!drained)
+              warn(`agentsea-mcp closed the database with ${inFlight.count} request(s) or tool call(s) still running`);
+            if (!maintained) warn('agentsea-mcp closed the database while scheduled gateway maintenance was running');
+            try {
+              gateway.close();
+            } catch (closeError) {
+              reject(closeError);
+              return;
+            }
+            if (error) reject(error);
+            else resolve();
+          },
+        );
+      });
+      // Idle keep-alive sockets would otherwise hold the server open until they time out.
+      if ('closeIdleConnections' in server) server.closeIdleConnections();
     });
+    return closing;
   };
 
-  if (options.registerSignals) {
-    const onSignal = (): void => {
-      void close();
-    };
-    process.once("SIGINT", onSignal);
-    process.once("SIGTERM", onSignal);
-    signalCleanup = () => {
-      process.off("SIGINT", onSignal);
-      process.off("SIGTERM", onSignal);
-    };
-  }
+  const host = address.family === 'IPv6' ? `[${address.address}]` : address.address;
+  return { url: `http://${host}:${address.port}`, port: address.port, close };
+}
 
-  return {
-    server,
-    host,
-    port: actualPort,
-    url,
-    close,
-  };
+/** Resolves `true` once `work` settles (or when there is none), or `false` after `timeoutMs`. */
+function settlesWithin(work: Promise<void> | undefined, timeoutMs: number): Promise<boolean> {
+  if (!work) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), timeoutMs);
+    timer.unref();
+    void work.then(() => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
+}
+
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.name : 'unknown error';
 }

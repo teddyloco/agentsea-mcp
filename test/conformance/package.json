@@ -1,15 +1,18 @@
 {
-  "name": "@agentsea/mcp-conformance",
-  "version": "1.0.0",
+  "name": "@agentsea-mcp/conformance",
+  "version": "0.0.0-development",
   "private": true,
-  "type": "module",
   "license": "Apache-2.0",
+  "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.json --noEmit",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
   },
   "devDependencies": {
-    "@agentsea/mcp-gateway": "workspace:*",
-    "@agentsea/mcp-gateway-node": "workspace:*"
+    "@agentsea-mcp/core": "workspace:*",
+    "@agentsea-mcp/node": "workspace:*",
+    "@agentsea-mcp/worker": "workspace:*",
+    "@modelcontextprotocol/client": "2.5.0",
+    "jose": "6.2.19"
   }
 }

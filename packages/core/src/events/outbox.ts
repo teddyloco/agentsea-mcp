@@ -1,583 +1,218 @@
+import type { SqlDatabase, SqlStatement, SqlValue } from '../store/sql.js';
+import {
+  type ApprovalRequiredData,
+  type AttentionIncidentOpenedData,
+  deriveEventId,
+  EVENT_TYPES,
+  type EventType,
+  MAX_TOOLS_PER_SCHEMA_EVENT,
+  type ServerDisconnectedData,
+  type ToolSchemaChangedData,
+} from './event-types.js';
+
+/** Default lifetime of an event that has no natural expiry: undelivered after a day, it is dead. */
+export const DEFAULT_EVENT_TTL_MS = 24 * 60 * 60_000;
 /**
- * Transactional Outbox for MCP Events webhooks.
- * - Tenant-scoped subscription CRUD returning `/REDACTED` masked URLs.
- * - Atomic `publish()` into `webhook_outbox` (safe inside caller transactions).
- * - Out-of-transaction HTTP delivery (`deliverPending`) with bounded exponential
- *   backoff retry and transition to `dead_letter` on exhaustion.
+ * Most deliveries one subscription may have waiting. A new event beyond it is recorded as a dead
+ * letter (`quota_exceeded`), visible in the delivery diagnostics, instead of growing the queue.
  */
+export const MAX_PENDING_DELIVERIES_PER_SUBSCRIPTION = 500;
 
-import {
-  GatewayError,
-  type Deps,
-  type JsonObject,
-  type OutboxStatus,
-  type SqlBinding,
-  type TenantId,
-  type WebhookOutboxEvent,
-  type WebhookSubscription,
-} from "../contracts.js";
-import {
-  maskWebhookUrl,
-  type WebhookChallengeResult,
-  type WebhookSender,
-} from "./webhook.js";
-
-const DEFAULT_OUTBOX_MAX_ATTEMPTS = 5;
-const DEFAULT_OUTBOX_BASE_BACKOFF_MS = 1_000;
-const DEFAULT_OUTBOX_MAX_BACKOFF_MS = 300_000; // 5 minutes
-const DEFAULT_DELIVER_BATCH_LIMIT = 50;
-
-export interface OutboxPorts {
-  maxAttempts?: number;
-  baseBackoffMs?: number;
-  maxBackoffMs?: number;
-  validateUrl?: (url: string) => void;
+export interface OutboxEvent {
+  id: string;
+  owner: string;
+  type: EventType;
+  /** The resource the event is about, for example `approvals/<id>`. */
+  subject: string;
+  data: ApprovalRequiredData | ToolSchemaChangedData | ServerDisconnectedData | AttentionIncidentOpenedData;
+  occurredAt: number;
+  expiresAt: number;
 }
 
-export interface SubscribeWebhookInput {
-  tenantId: TenantId;
-  url: string;
-  events: readonly string[];
-  secretId: string;
-  enabled?: boolean;
-}
-
-export interface ListSubscriptionsOptions {
-  enabledOnly?: boolean;
-}
-
-export interface ListOutboxOptions {
-  status?: OutboxStatus;
-  subscriptionId?: string;
-  limit?: number;
-}
-
-export interface DeliverPendingOptions {
-  tenantId?: TenantId;
-  limit?: number;
-}
-
-export interface OutboxDeliveryItem {
+/** The statements recording one event, and its id, for a producer to add to its own batch. */
+export interface EventWrite {
   eventId: string;
-  tenantId: TenantId;
-  subscriptionId: string;
-  eventType: string;
-  status: OutboxStatus;
-  attempts: number;
-  maskedUrl: string;
-  httpStatus: number;
-  error?: string;
+  statements: SqlStatement[];
 }
 
-export interface OutboxDeliveryReport {
-  attempted: number;
-  delivered: number;
-  retrying: number;
-  deadLettered: number;
-  items: OutboxDeliveryItem[];
+/** A SQL boolean (with its values) that must hold for the event to be recorded. */
+export interface EventGuard {
+  sql: string;
+  values: SqlValue[];
 }
 
-export interface WebhookOutbox {
-  subscribe(input: SubscribeWebhookInput): WebhookSubscription;
-  unsubscribe(tenantId: TenantId, subscriptionId: string): { deleted: true; id: string };
-  setEnabled(tenantId: TenantId, subscriptionId: string, enabled: boolean): WebhookSubscription;
-  getSubscription(tenantId: TenantId, subscriptionId: string): WebhookSubscription | null;
-  listSubscriptions(tenantId: TenantId, opts?: ListSubscriptionsOptions): WebhookSubscription[];
-  verifySubscription(
-    tenantId: TenantId,
-    subscriptionId: string,
-    sender: WebhookSender,
-    opts?: { challenge?: string }
-  ): Promise<WebhookChallengeResult>;
-  publish(tenantId: TenantId, eventType: string, payload: JsonObject): WebhookOutboxEvent[];
-  listOutbox(tenantId: TenantId, opts?: ListOutboxOptions): WebhookOutboxEvent[];
-  deliverPending(
-    sender: WebhookSender,
-    opts?: DeliverPendingOptions
-  ): Promise<OutboxDeliveryReport>;
+/**
+ * The statements that record `event` and fan it out to the owner's active subscriptions for its
+ * type, for the caller to run in the same batch as the transition it describes (after it, unless the
+ * guard reads the starting state). Recording
+ * is `INSERT OR IGNORE` on the event id and fan-out is unique per (event, subscription), so the same
+ * fact committed twice delivers once. Only subscriptions verified before the event occurred receive
+ * it (no replay of older events). A subscription already holding
+ * {@link MAX_PENDING_DELIVERIES_PER_SUBSCRIPTION} pending deliveries gets a `quota_exceeded` dead letter.
+ */
+export function eventStatements(db: SqlDatabase, event: OutboxEvent, guard?: EventGuard): SqlStatement[] {
+  const where = guard ? `WHERE ${guard.sql}` : '';
+  const pending = `(SELECT COUNT(*) FROM event_deliveries p WHERE p.subscription_id = s.id AND p.status = 'pending')`;
+  return [
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO event_outbox (id, owner, type, version, subject, data, occurred_at, expires_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ? ${where}`,
+      )
+      .bind(
+        event.id,
+        event.owner,
+        event.type,
+        EVENT_TYPES[event.type].version,
+        event.subject,
+        JSON.stringify(event.data),
+        event.occurredAt,
+        event.expiresAt,
+        ...(guard?.values ?? []),
+      ),
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO event_deliveries (id, event_id, subscription_id, owner, status, attempts, next_attempt_at,
+           last_error_code, created_at, updated_at, expires_at)
+         SELECT 'msg_' || lower(hex(randomblob(16))), o.id, s.id, s.owner,
+           CASE WHEN ${pending} >= ? THEN 'dead' ELSE 'pending' END, 0, o.occurred_at,
+           CASE WHEN ${pending} >= ? THEN 'quota_exceeded' END, o.occurred_at, o.occurred_at, o.expires_at
+         FROM event_subscriptions s JOIN event_outbox o ON o.id = ? AND o.owner = s.owner
+         WHERE s.owner = ? AND s.status = 'active' AND s.verified_at <= o.occurred_at
+           AND EXISTS (SELECT 1 FROM json_each(s.types) t WHERE t.value = o.type)`,
+      )
+      .bind(MAX_PENDING_DELIVERIES_PER_SUBSCRIPTION, MAX_PENDING_DELIVERIES_PER_SUBSCRIPTION, event.id, event.owner),
+  ];
 }
 
-interface SubscriptionRow {
-  tenant_id: string;
+/** The pending approval a newly stored `approvals` row describes. */
+export interface PendingApprovalFact {
   id: string;
-  url: string;
-  events: string;
-  secret_id: string;
-  enabled: number;
-  created_at: number;
-  updated_at: number;
+  owner: string;
+  connectionId: string;
+  toolName: string;
+  createdAt: number;
+  expiresAt: number;
 }
 
-interface OutboxRow {
-  tenant_id: string;
-  id: string;
-  subscription_id: string;
-  event_type: string;
-  payload: string;
-  status: OutboxStatus;
-  attempts: number;
-  available_at: number;
-  last_error: string | null;
-  created_at: number;
-  updated_at: number;
-}
-
-interface PendingJoinRow extends OutboxRow {
-  sub_url: string;
-  sub_events: string;
-  sub_secret_id: string;
-  sub_enabled: number;
-  sub_created_at: number;
-  sub_updated_at: number;
-}
-
-function assertNonEmptyString(value: unknown, field: string): string {
-  if (typeof value !== "string" || value.trim().length === 0) {
-    throw new GatewayError("BAD_REQUEST", `${field} must be a non-empty string`);
-  }
-  return value;
-}
-
-function isPlainJsonObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function mapSubscriptionRow(row: SubscriptionRow, maskUrl: boolean): WebhookSubscription {
-  const rawUrl = String(row.url);
+/**
+ * `approval.required` for a pending approval inserted earlier in the same batch. The guard makes
+ * it a no-op when the insert did not happen (a live pending approval for the same call already
+ * existed). The event expires with the approval: a notice after that is useless.
+ */
+export async function approvalRequiredEvent(db: SqlDatabase, fact: PendingApprovalFact): Promise<EventWrite> {
+  const event: OutboxEvent = {
+    id: await deriveEventId('approval.required', fact.owner, fact.id),
+    owner: fact.owner,
+    type: 'approval.required',
+    subject: `approvals/${fact.id}`,
+    data: {
+      approvalId: fact.id,
+      connectionId: fact.connectionId,
+      toolName: fact.toolName,
+      expiresAt: new Date(fact.expiresAt).toISOString(),
+    },
+    occurredAt: fact.createdAt,
+    expiresAt: fact.expiresAt,
+  };
   return {
-    tenantId: String(row.tenant_id),
-    id: String(row.id),
-    url: maskUrl ? maskWebhookUrl(rawUrl) : rawUrl,
-    events: JSON.parse(String(row.events)) as string[],
-    secretId: String(row.secret_id),
-    enabled: Number(row.enabled) === 1,
-    createdAt: Number(row.created_at),
-    updatedAt: Number(row.updated_at),
+    eventId: event.id,
+    statements: eventStatements(db, event, {
+      sql: "EXISTS (SELECT 1 FROM approvals WHERE id = ? AND owner = ? AND status = 'pending')",
+      values: [fact.id, fact.owner],
+    }),
   };
 }
 
-function mapOutboxRow(row: OutboxRow): WebhookOutboxEvent {
+export interface ToolSchemaChange {
+  name: string;
+  previousFingerprint: string;
+  fingerprint: string;
+  /** The tool's catalog `revision` before the change. */
+  previousRevision: number;
+}
+
+/**
+ * One `mcp.tool.schema_changed` for the tools a catalog refresh redefined, for the end of that
+ * refresh's batch. The guard checks the committed state: the connection still exists and its first
+ * named tool now holds the new fingerprint. The id covers every (name, revision before, old, new)
+ * tuple: a racing refresh that observed the same change (from the same revision) records the same
+ * event, while a definition that changes back and forth (A, B, A, B) is a new change each time,
+ * because every change raises the tool's revision.
+ */
+export async function toolSchemaChangedEvent(
+  db: SqlDatabase,
+  owner: string,
+  connectionId: string,
+  changes: readonly ToolSchemaChange[],
+  at: number,
+): Promise<EventWrite | null> {
+  if (changes.length === 0) return null;
+  const sorted = [...changes].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const first = sorted[0] as ToolSchemaChange;
+  const event: OutboxEvent = {
+    id: await deriveEventId(
+      'mcp.tool.schema_changed',
+      owner,
+      connectionId,
+      ...sorted.map(
+        (change) => `${change.name}:${change.previousRevision}:${change.previousFingerprint}:${change.fingerprint}`,
+      ),
+    ),
+    owner,
+    type: 'mcp.tool.schema_changed',
+    subject: `connections/${connectionId}`,
+    data: {
+      connectionId,
+      tools: sorted
+        .slice(0, MAX_TOOLS_PER_SCHEMA_EVENT)
+        .map((change) => ({ name: change.name, fingerprint: change.fingerprint })),
+      changedCount: sorted.length,
+    },
+    occurredAt: at,
+    expiresAt: at + DEFAULT_EVENT_TTL_MS,
+  };
   return {
-    tenantId: String(row.tenant_id),
-    id: String(row.id),
-    subscriptionId: String(row.subscription_id),
-    eventType: String(row.event_type),
-    payload: JSON.parse(String(row.payload)) as JsonObject,
-    status: row.status,
-    attempts: Number(row.attempts),
-    availableAt: Number(row.available_at),
-    lastError: row.last_error === null ? null : String(row.last_error),
-    createdAt: Number(row.created_at),
-    updatedAt: Number(row.updated_at),
+    eventId: event.id,
+    statements: eventStatements(db, event, {
+      sql: `EXISTS (SELECT 1 FROM upstream_connections WHERE owner = ? AND id = ?)
+        AND EXISTS (SELECT 1 FROM catalog_tools WHERE owner = ? AND connection_id = ? AND name = ? AND fingerprint = ?)`,
+      values: [owner, connectionId, owner, connectionId, first.name, first.fingerprint],
+    }),
   };
 }
 
-function matchesEventPattern(patterns: readonly string[], eventType: string): boolean {
-  for (const pattern of patterns) {
-    if (pattern === "*" || pattern === eventType) {
-      return true;
-    }
-    if (pattern.endsWith(".*")) {
-      const prefix = pattern.slice(0, -1); // keeps trailing '.'
-      if (eventType.startsWith(prefix)) {
-        return true;
-      }
-    }
-  }
-  return false;
+/** A failure about to be recorded on a connection, for `mcp.server.disconnected`. */
+export interface ConnectionFailureFact {
+  owner: string;
+  connectionId: string;
+  status: 'auth_required' | 'error';
+  errorCode: string;
+  at: number;
 }
 
-export function createOutbox(deps: Deps & OutboxPorts): WebhookOutbox {
-  const { db, clock, id } = deps;
-  const maxAttempts = deps.maxAttempts ?? DEFAULT_OUTBOX_MAX_ATTEMPTS;
-  const baseBackoffMs = deps.baseBackoffMs ?? DEFAULT_OUTBOX_BASE_BACKOFF_MS;
-  const maxBackoffMs = deps.maxBackoffMs ?? DEFAULT_OUTBOX_MAX_BACKOFF_MS;
-
-  if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
-    throw new GatewayError("BAD_REQUEST", "Outbox maxAttempts must be a positive integer");
-  }
-
-  function computeBackoffMs(attempts: number): number {
-    const exponent = Math.max(0, attempts - 1);
-    const delay = baseBackoffMs * Math.pow(2, exponent);
-    return Math.min(maxBackoffMs, Math.max(0, Math.trunc(delay)));
-  }
-
-  function fetchRawSubscription(tenantId: TenantId, subscriptionId: string): SubscriptionRow | undefined {
-    return db.get<SubscriptionRow>(
-      `SELECT * FROM webhook_subscriptions WHERE tenant_id = ? AND id = ?`,
-      [tenantId, subscriptionId]
-    );
-  }
-
+/**
+ * `mcp.server.disconnected` for a failure about to be written to a connection. Unlike the other
+ * producers these statements run **before** the status update in the same batch: the guard reads
+ * the state the transaction starts from, so only a move away from `connected` records an event, and
+ * a second failure (already `error` or `auth_required`) records none. The batch then commits the
+ * new status with the event, or neither. The id covers the moment of the transition.
+ */
+export async function serverDisconnectedEvent(db: SqlDatabase, fact: ConnectionFailureFact): Promise<EventWrite> {
+  const event: OutboxEvent = {
+    id: await deriveEventId('mcp.server.disconnected', fact.owner, fact.connectionId, String(fact.at)),
+    owner: fact.owner,
+    type: 'mcp.server.disconnected',
+    subject: `connections/${fact.connectionId}`,
+    data: { connectionId: fact.connectionId, status: fact.status, errorCode: fact.errorCode },
+    occurredAt: fact.at,
+    expiresAt: fact.at + DEFAULT_EVENT_TTL_MS,
+  };
   return {
-    subscribe(input: SubscribeWebhookInput): WebhookSubscription {
-      const tenantId = assertNonEmptyString(input.tenantId, "tenantId");
-      const url = assertNonEmptyString(input.url, "url");
-      const secretId = assertNonEmptyString(input.secretId, "secretId");
-
-      // Validates scheme/origin and ensures URL is parseable
-      maskWebhookUrl(url);
-      if (deps.validateUrl) {
-        deps.validateUrl(url);
-      }
-
-      if (!Array.isArray(input.events) || input.events.length === 0) {
-        throw new GatewayError("BAD_REQUEST", "events must be a non-empty array of event patterns");
-      }
-      const normalizedEvents: string[] = [];
-      const seen = new Set<string>();
-      for (const rawEvent of input.events) {
-        const evt = assertNonEmptyString(rawEvent, "event").trim();
-        if (!seen.has(evt)) {
-          seen.add(evt);
-          normalizedEvents.push(evt);
-        }
-      }
-
-      const enabled = input.enabled !== false;
-      const now = clock.now();
-      const subId = id();
-
-      db.run(
-        `INSERT INTO webhook_subscriptions (
-           tenant_id, id, url, events, secret_id, enabled, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          tenantId,
-          subId,
-          url,
-          JSON.stringify(normalizedEvents),
-          secretId,
-          enabled ? 1 : 0,
-          now,
-          now,
-        ]
-      );
-
-      const inserted = fetchRawSubscription(tenantId, subId);
-      if (inserted === undefined) {
-        throw new GatewayError("INTERNAL_ERROR", "Failed to read newly created subscription");
-      }
-      return mapSubscriptionRow(inserted, true);
-    },
-
-    unsubscribe(tenantId: TenantId, subscriptionId: string): { deleted: true; id: string } {
-      const safeTenant = assertNonEmptyString(tenantId, "tenantId");
-      const safeSubId = assertNonEmptyString(subscriptionId, "subscriptionId");
-
-      const res = db.run(
-        `DELETE FROM webhook_subscriptions WHERE tenant_id = ? AND id = ?`,
-        [safeTenant, safeSubId]
-      );
-      if (res.changes === 0) {
-        throw new GatewayError("NOT_FOUND", "Webhook subscription not found");
-      }
-      return { deleted: true, id: safeSubId };
-    },
-
-    setEnabled(
-      tenantId: TenantId,
-      subscriptionId: string,
-      enabled: boolean
-    ): WebhookSubscription {
-      const safeTenant = assertNonEmptyString(tenantId, "tenantId");
-      const safeSubId = assertNonEmptyString(subscriptionId, "subscriptionId");
-      const now = clock.now();
-
-      const res = db.run(
-        `UPDATE webhook_subscriptions
-         SET enabled = ?, updated_at = ?
-         WHERE tenant_id = ? AND id = ?`,
-        [enabled ? 1 : 0, now, safeTenant, safeSubId]
-      );
-      if (res.changes === 0) {
-        throw new GatewayError("NOT_FOUND", "Webhook subscription not found");
-      }
-
-      const updated = fetchRawSubscription(safeTenant, safeSubId);
-      if (updated === undefined) {
-        throw new GatewayError("NOT_FOUND", "Webhook subscription not found");
-      }
-      return mapSubscriptionRow(updated, true);
-    },
-
-    getSubscription(tenantId: TenantId, subscriptionId: string): WebhookSubscription | null {
-      const row = fetchRawSubscription(tenantId, subscriptionId);
-      return row === undefined ? null : mapSubscriptionRow(row, true);
-    },
-
-    listSubscriptions(
-      tenantId: TenantId,
-      opts: ListSubscriptionsOptions = {}
-    ): WebhookSubscription[] {
-      const safeTenant = assertNonEmptyString(tenantId, "tenantId");
-      const conditions = ["tenant_id = ?"];
-      const params: SqlBinding[] = [safeTenant];
-      if (opts.enabledOnly) {
-        conditions.push("enabled = 1");
-      }
-      const rows = db.all<SubscriptionRow>(
-        `SELECT * FROM webhook_subscriptions
-         WHERE ${conditions.join(" AND ")}
-         ORDER BY created_at DESC, id DESC`,
-        params
-      );
-      return rows.map((row) => mapSubscriptionRow(row, true));
-    },
-
-    async verifySubscription(
-      tenantId: TenantId,
-      subscriptionId: string,
-      sender: WebhookSender,
-      opts?: { challenge?: string }
-    ): Promise<WebhookChallengeResult> {
-      const row = fetchRawSubscription(tenantId, subscriptionId);
-      if (row === undefined) {
-        throw new GatewayError("NOT_FOUND", "Webhook subscription not found");
-      }
-      const rawSubscription = mapSubscriptionRow(row, false);
-      return sender.verifyEndpoint({
-        tenantId,
-        subscription: rawSubscription,
-        challenge: opts?.challenge,
-      });
-    },
-
-    publish(tenantId: TenantId, eventType: string, payload: JsonObject): WebhookOutboxEvent[] {
-      const safeTenant = assertNonEmptyString(tenantId, "tenantId");
-      const safeEventType = assertNonEmptyString(eventType, "eventType");
-      if (!isPlainJsonObject(payload)) {
-        throw new GatewayError("BAD_REQUEST", "Webhook event payload must be a JSON object");
-      }
-
-      const now = clock.now();
-      const payloadJson = JSON.stringify(payload);
-
-      return db.transaction<WebhookOutboxEvent[]>(() => {
-        const subs = db.all<SubscriptionRow>(
-          `SELECT * FROM webhook_subscriptions
-           WHERE tenant_id = ? AND enabled = 1
-           ORDER BY created_at ASC, id ASC`,
-          [safeTenant]
-        );
-
-        const created: WebhookOutboxEvent[] = [];
-        for (const sub of subs) {
-          const patterns = JSON.parse(String(sub.events)) as string[];
-          if (!matchesEventPattern(patterns, safeEventType)) {
-            continue;
-          }
-
-          const eventId = id();
-          const subId = String(sub.id);
-          db.run(
-            `INSERT INTO webhook_outbox (
-               tenant_id, id, subscription_id, event_type, payload,
-               status, attempts, available_at, last_error, created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, NULL, ?, ?)`,
-            [safeTenant, eventId, subId, safeEventType, payloadJson, now, now, now]
-          );
-
-          created.push({
-            tenantId: safeTenant,
-            id: eventId,
-            subscriptionId: subId,
-            eventType: safeEventType,
-            payload,
-            status: "pending",
-            attempts: 0,
-            availableAt: now,
-            lastError: null,
-            createdAt: now,
-            updatedAt: now,
-          });
-        }
-
-        return created;
-      });
-    },
-
-    listOutbox(tenantId: TenantId, opts: ListOutboxOptions = {}): WebhookOutboxEvent[] {
-      const safeTenant = assertNonEmptyString(tenantId, "tenantId");
-      const limit = opts.limit ?? 100;
-      if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
-        throw new GatewayError("BAD_REQUEST", "Outbox list limit must be between 1 and 500");
-      }
-
-      const conditions = ["tenant_id = ?"];
-      const params: SqlBinding[] = [safeTenant];
-
-      if (opts.status !== undefined) {
-        conditions.push("status = ?");
-        params.push(opts.status);
-      }
-      if (opts.subscriptionId !== undefined) {
-        conditions.push("subscription_id = ?");
-        params.push(opts.subscriptionId);
-      }
-      params.push(limit);
-
-      const rows = db.all<OutboxRow>(
-        `SELECT * FROM webhook_outbox
-         WHERE ${conditions.join(" AND ")}
-         ORDER BY created_at DESC, id DESC
-         LIMIT ?`,
-        params
-      );
-      return rows.map(mapOutboxRow);
-    },
-
-    async deliverPending(
-      sender: WebhookSender,
-      opts: DeliverPendingOptions = {}
-    ): Promise<OutboxDeliveryReport> {
-      const limit = opts.limit ?? DEFAULT_DELIVER_BATCH_LIMIT;
-      if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
-        throw new GatewayError("BAD_REQUEST", "deliverPending limit must be between 1 and 500");
-      }
-
-      const fetchNow = clock.now();
-      const whereParts = [
-        "o.status IN ('pending', 'failed')",
-        "o.available_at <= ?",
-        "s.enabled = 1",
-      ];
-      const params: SqlBinding[] = [fetchNow];
-
-      if (opts.tenantId !== undefined) {
-        whereParts.push("o.tenant_id = ?");
-        params.push(opts.tenantId);
-      }
-      params.push(limit);
-
-      // Read due rows OUTSIDE any transaction so SQLite locks are never held during network I/O
-      const dueRows = db.all<PendingJoinRow>(
-        `SELECT
-           o.tenant_id, o.id, o.subscription_id, o.event_type, o.payload,
-           o.status, o.attempts, o.available_at, o.last_error, o.created_at, o.updated_at,
-           s.url AS sub_url, s.events AS sub_events, s.secret_id AS sub_secret_id,
-           s.enabled AS sub_enabled, s.created_at AS sub_created_at, s.updated_at AS sub_updated_at
-         FROM webhook_outbox o
-         JOIN webhook_subscriptions s
-           ON s.tenant_id = o.tenant_id AND s.id = o.subscription_id
-         WHERE ${whereParts.join(" AND ")}
-         ORDER BY o.available_at ASC, o.created_at ASC, o.id ASC
-         LIMIT ?`,
-        params
-      );
-
-      let delivered = 0;
-      let retrying = 0;
-      let deadLettered = 0;
-      const items: OutboxDeliveryItem[] = [];
-
-      for (const row of dueRows) {
-        const tenantId = String(row.tenant_id);
-        const eventId = String(row.id);
-        const subscriptionId = String(row.subscription_id);
-        const eventType = String(row.event_type);
-        const currentAttempts = Number(row.attempts);
-        const payload = JSON.parse(String(row.payload)) as JsonObject;
-
-        const subscription: WebhookSubscription = {
-          tenantId,
-          id: subscriptionId,
-          url: String(row.sub_url),
-          events: JSON.parse(String(row.sub_events)) as string[],
-          secretId: String(row.sub_secret_id),
-          enabled: Number(row.sub_enabled) === 1,
-          createdAt: Number(row.sub_created_at),
-          updatedAt: Number(row.sub_updated_at),
-        };
-
-        const sendRes = await sender.send({
-          tenantId,
-          subscription,
-          eventId,
-          eventType,
-          payload,
-        });
-
-        const nextAttempts = currentAttempts + 1;
-        const updateNow = clock.now();
-
-        let nextStatus: OutboxStatus;
-        if (sendRes.ok) {
-          nextStatus = "delivered";
-          db.transaction(() => {
-            db.run(
-              `UPDATE webhook_outbox
-               SET status = 'delivered',
-                   attempts = ?,
-                   last_error = NULL,
-                   updated_at = ?
-               WHERE tenant_id = ? AND id = ?
-                 AND status IN ('pending', 'failed')
-                 AND attempts = ?`,
-              [nextAttempts, updateNow, tenantId, eventId, currentAttempts]
-            );
-          });
-          delivered += 1;
-        } else if (nextAttempts >= maxAttempts) {
-          nextStatus = "dead_letter";
-          const errText = (sendRes.error ?? `HTTP ${sendRes.status}`).slice(0, 512);
-          db.transaction(() => {
-            db.run(
-              `UPDATE webhook_outbox
-               SET status = 'dead_letter',
-                   attempts = ?,
-                   last_error = ?,
-                   updated_at = ?
-               WHERE tenant_id = ? AND id = ?
-                 AND status IN ('pending', 'failed')
-                 AND attempts = ?`,
-              [nextAttempts, errText, updateNow, tenantId, eventId, currentAttempts]
-            );
-          });
-          deadLettered += 1;
-        } else {
-          nextStatus = "failed";
-          const delayMs = computeBackoffMs(nextAttempts);
-          const nextAvailableAt = updateNow + delayMs;
-          const errText = (sendRes.error ?? `HTTP ${sendRes.status}`).slice(0, 512);
-          db.transaction(() => {
-            db.run(
-              `UPDATE webhook_outbox
-               SET status = 'failed',
-                   attempts = ?,
-                   available_at = ?,
-                   last_error = ?,
-                   updated_at = ?
-               WHERE tenant_id = ? AND id = ?
-                 AND status IN ('pending', 'failed')
-                 AND attempts = ?`,
-              [nextAttempts, nextAvailableAt, errText, updateNow, tenantId, eventId, currentAttempts]
-            );
-          });
-          retrying += 1;
-        }
-
-        items.push({
-          eventId,
-          tenantId,
-          subscriptionId,
-          eventType,
-          status: nextStatus,
-          attempts: nextAttempts,
-          maskedUrl: sendRes.maskedUrl,
-          httpStatus: sendRes.status,
-          ...(sendRes.error ? { error: sendRes.error } : {}),
-        });
-      }
-
-      return {
-        attempted: items.length,
-        delivered,
-        retrying,
-        deadLettered,
-        items,
-      };
-    },
+    eventId: event.id,
+    statements: eventStatements(db, event, {
+      sql: "EXISTS (SELECT 1 FROM upstream_connections WHERE owner = ? AND id = ? AND status = 'connected')",
+      values: [fact.owner, fact.connectionId],
+    }),
   };
 }
