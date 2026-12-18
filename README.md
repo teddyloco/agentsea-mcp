@@ -99,6 +99,7 @@ clients, read the [self-hosting guide](docs/self-hosting.md): it covers TLS, the
 
 | Topic                                  | Read                                                            |
 | -------------------------------------- | --------------------------------------------------------------- |
+| Run your own gateway, step by step     | [Quickstart](docs/quickstart.md)                                |
 | Everything the gateway does, in detail | [Features reference](docs/features.md)                          |
 | Environment variables                  | [Configuration reference](docs/configuration.md)                |
 | Self-host on Node or Docker            | [Self-hosting guide](docs/self-hosting.md)                      |

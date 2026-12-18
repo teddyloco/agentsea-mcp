@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Drives the federation proof against a running STAGING gateway (see stage-federation.sh).
-// Registers two read-only upstream MCP servers and proves, through /mcp, that discovered tools stay
+// Registers read-only upstream MCP servers and proves, through /mcp, that discovered tools stay
 // quarantined until an admin approves their reviewed fingerprint, that an approved tool is callable
-// through mcp_call_tool, and that a tool nobody approved is refused.
+// through mcp_call_tool, and that tools nobody approved are refused.
 // Inputs are environment variables only; no value is ever printed.
 //   STAGE_URL, STAGE_INVOKE_TOKEN, STAGE_ADMIN_TOKEN
-//   BRAIN_URL, BRAIN_TOKEN, BRAIN_PROBE_TOOL, BRAIN_PROBE_ARGS (JSON), BRAIN_REFUSED_TOOL
-//   AMON_URL, AMON_TOKEN, AMON_PROBE_TOOL, AMON_PROBE_ARGS (JSON), AMON_REFUSED_TOOL
+//   STAGE_UPSTREAMS   space- or comma-separated prefixes, one per upstream; for each prefix P:
+//   P_NAME, P_URL, P_TOKEN, P_PROBE_TOOL, P_PROBE_ARGS (JSON), P_REFUSED_TOOLS (comma-separated),
+//   P_PROBE_EXPECT (optional text the probe result must contain)
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 
 const need = (name) => {
@@ -18,24 +19,18 @@ const base = need('STAGE_URL');
 const invokeToken = need('STAGE_INVOKE_TOKEN');
 const adminToken = need('STAGE_ADMIN_TOKEN');
 
-const upstreams = [
-  {
-    name: 'company-brain',
-    url: need('BRAIN_URL'),
-    token: need('BRAIN_TOKEN'),
-    probe: need('BRAIN_PROBE_TOOL'),
-    args: JSON.parse(need('BRAIN_PROBE_ARGS')),
-    refused: need('BRAIN_REFUSED_TOOL'),
-  },
-  {
-    name: 'amon-media',
-    url: need('AMON_URL'),
-    token: need('AMON_TOKEN'),
-    probe: need('AMON_PROBE_TOOL'),
-    args: JSON.parse(need('AMON_PROBE_ARGS')),
-    refused: need('AMON_REFUSED_TOOL'),
-  },
-];
+const upstreams = need('STAGE_UPSTREAMS')
+  .split(/[\s,]+/)
+  .filter(Boolean)
+  .map((prefix) => ({
+    name: need(`${prefix}_NAME`),
+    url: need(`${prefix}_URL`),
+    token: need(`${prefix}_TOKEN`),
+    probe: need(`${prefix}_PROBE_TOOL`),
+    args: JSON.parse(need(`${prefix}_PROBE_ARGS`)),
+    expect: process.env[`${prefix}_PROBE_EXPECT`] ?? '',
+    refused: need(`${prefix}_REFUSED_TOOLS`).split(',').filter(Boolean),
+  }));
 
 let failures = 0;
 function step(ok, label, detail = '') {
@@ -103,7 +98,7 @@ const servers = await client.callTool({ name: 'mcp_list_servers', arguments: {} 
 const names = (servers.structuredContent?.servers ?? []).map((s) => s.name).sort();
 step(
   upstreams.every((u) => names.includes(u.name)),
-  'mcp_list_servers lists both upstreams',
+  'mcp_list_servers lists every upstream',
   names.join(','),
 );
 const before = await client.callTool({ name: 'mcp_search_tools', arguments: { query: '' } });
@@ -157,20 +152,25 @@ for (const u of upstreams) {
     note = `held by policy, admin decision http ${decided.status}, repeated with approvalId`;
   }
   step(
-    result.isError !== true && textOf(result).length > 0,
+    result.isError !== true && textOf(result).length > 0 && textOf(result).includes(u.expect),
     `${u.name}.${u.probe}: callable through mcp_call_tool`,
-    `${note}, ${textOf(result).length} bytes of result`,
+    `${note}, ${textOf(result).length} bytes of result${u.expect ? ', expected text present' : ''}`,
   );
 }
 
-// 5. A tool nobody approved stays refused even though its server is connected.
+// 5. Tools nobody approved stay discovered but quarantined, and calls to them are refused even
+//    though their server is connected.
 for (const u of upstreams) {
-  const { result, parsed } = await metaCall({ server: u.name, tool: u.refused }, {});
-  step(
-    result.isError === true && parsed?.error?.code === 'tool_not_found',
-    `${u.name}.${u.refused}: never approved, call refused`,
-    parsed?.error?.code,
-  );
+  const rows = await rest('GET', `/connections/${ids.get(u.name)}/tools`, adminToken);
+  for (const tool of u.refused) {
+    const state = rows.body?.items?.find((t) => t.name === tool)?.state;
+    const { result, parsed } = await metaCall({ server: u.name, tool }, {});
+    step(
+      state === 'quarantined' && result.isError === true && parsed?.error?.code === 'tool_not_found',
+      `${u.name}.${tool}: discovered, never approved, call refused`,
+      `state=${state}, ${parsed?.error?.code}`,
+    );
+  }
 }
 
 await client.close();
