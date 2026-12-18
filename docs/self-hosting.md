@@ -117,13 +117,18 @@ OAuth audience) and keep the proxy's `Host` header. Back up the volume together 
 quarantined until a person approves them. It starts the built Node gateway on `127.0.0.1:8797`
 (`pnpm --filter @agentsea-mcp/node build` first) with a fresh database, random personal tokens,
 `UPSTREAM_REQUIRE_TOOL_APPROVAL=true` and `UPSTREAM_ALLOW_PRIVATE_NETWORKS=true` (allowed because
-`MCP_RESOURCE_URL` is loopback), registers two read-only MCP servers as upstreams, and then checks
+`MCP_RESOURCE_URL` is loopback), registers read-only MCP servers as upstreams, and then checks
 through `/mcp` that discovered tools are held, that the invoke token cannot approve, that an approved
-read-only tool runs through `mcp_call_tool` and that a tool nobody approved is refused. It stops the
+read-only tool runs through `mcp_call_tool` and that tools nobody approved are refused. It stops the
 instance and deletes the database when it ends.
 
-The upstream URLs and tokens are yours to supply: set `BRAIN_URL` and `AMON_URL`, and either
-`BRAIN_TOKEN` and `AMON_TOKEN` or the `BRAIN_ENV_FILE` and `AMON_ENV_FILE` paths (with
-`BRAIN_ENV_KEY` and `AMON_ENV_KEY` naming the variable inside each file). Nothing is written to the
-repository and no token is printed. The probe and refused tool names are set in the script; edit them
-for other upstreams.
+`STAGE_UPSTREAMS` picks the upstreams (any of `BRAIN AMON MEMORY`, default `BRAIN AMON`). Their URLs
+and tokens are yours to supply: set `BRAIN_URL` and `AMON_URL`, and either `BRAIN_TOKEN` and
+`AMON_TOKEN` or the `BRAIN_ENV_FILE` and `AMON_ENV_FILE` paths (with `BRAIN_ENV_KEY` and
+`AMON_ENV_KEY` naming the variable inside each file). `MEMORY` is DeepSea Memory, whose MCP endpoint
+is `POST <deepsea>/api/deepsea/mcp-rpc`: set `MEMORY_URL`, `MEMORY_TOKEN` and `MEMORY_SCOPE`, or leave
+`MEMORY_URL` unset to start a throwaway DeepSea instance from `DEEPSEA_DIR` with its own database,
+key and token, seeded with one memory and deleted at the end. Only `memory_recall` is approved; the
+write and delete tools (`memory_ingest`, `memory_append`, `memory_retract`, `memory_vault_write`,
+`memory_scope_settings`) must stay refused. Nothing is written to the repository and no token is
+printed. The probe and refused tool names are set in the script; edit them for other upstreams.
