@@ -12,3 +12,4 @@ data/
 *.log
 docs/astra.stderr.log
 docs/prompt-astra-spec.md
+*.tsbuildinfo
