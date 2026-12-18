@@ -1,26 +1,26 @@
 {
   "schema": "mcm/armor-audit/1",
-  "generated_at": "2026-12-18T02:26:32Z",
+  "generated_at": "2026-12-18T02:26:44Z",
   "mode": "read-only",
   "target": "/Users/macbook/Claude/Projects/AgentSea/products/agentsea-mcp",
   "repo_name": "agentsea-mcp",
   "is_git": true,
   "branch": "main",
-  "head_sha": "da46daa9ac61d06c680272c552cfd017bb7ca571",
+  "head_sha": "8d987154bd6b4b039fccfd703a7f474b8010b98d",
   "measure_checks": false,
   "commits_requested": 100,
   "summary": {
-    "overall_score": 55,
+    "overall_score": 62,
     "overall_grade": "C",
-    "deterministic_layers_avg": 42,
+    "deterministic_layers_avg": 52,
     "orchestration_inversion_risk": true,
-    "config_only_static_tools_count": 1,
+    "config_only_static_tools_count": 2,
     "warranted_areas_count": 8,
     "not_warranted_areas": [],
     "not_measured_areas": [],
-    "recommendations_count": 9,
-    "quick_wins_count": 4,
-    "high_leverage_count": 5,
+    "recommendations_count": 6,
+    "quick_wins_count": 2,
+    "high_leverage_count": 4,
     "defer_or_not_warranted_count": 0,
     "fake_ci_gates_count": 0,
     "dispatch_only_workflows_count": 0,
@@ -32,11 +32,11 @@
   },
   "baseline": [
     "**Stack & scale:** typescript: 111, python: 1, javascript: 1 — 77 source files, 36 test files (43144 LOC); manifests: package.json, Dockerfile.",
-    "**Static analysis configured:** tsc.",
+    "**Static analysis configured:** biome, tsc.",
     "**Testing baseline:** 36 test file(s) (208 cases, test/source ratio 0.468) via unittest, vitest.",
-    "**Feedback loops:** 0 CI workflow(s) (PR trigger=no, fake gates=0); no repo hooks (static 0-token scan; pass `--measure-checks` to time checks).",
+    "**Feedback loops:** 1 CI workflow(s) (PR trigger=yes, fake gates=0); 1 hook(s) (static 0-token scan; pass `--measure-checks` to time checks).",
     "**Agent instructions:** 4 project-owned file(s) (~1148 est. tokens, 0 over budget).",
-    "**Git history (24 commits on `main`):** fix ratio 0% (0 fixes), 0 revert(s).",
+    "**Git history (25 commits on `main`):** fix ratio 0% (0 fixes), 0 revert(s).",
     "**Scope discipline & privacy:** formal verification = Warranted (financial_ledger); read-only scan skipped 0 secret file(s) and read metadata from .env.example."
   ],
   "areas": {
@@ -82,34 +82,36 @@
       "area": "static_analysis",
       "label": "2. Static Analysis & Type Safety",
       "verdict": "Needs Work",
-      "score": 50,
+      "score": 55,
       "warranted": true,
       "not_warranted_reason": "",
-      "summary": "1 tool(s) configured, 3 stack gap(s), 0 type bypass(es).",
+      "summary": "2 tool(s) configured, 2 stack gap(s), 0 type bypass(es).",
       "evidence": [
+        "biome (biome.json)",
         "tsc (package.json)"
       ],
       "strengths": [
-        "Configured static analysis tools: tsc.",
+        "Configured static analysis tools: biome, tsc.",
         "Zero type-safety bypasses or bare lint suppressions found."
       ],
       "gaps": [
-        "Missing static analysis for detected stack: ruff (Python linter); mypy or pyright (Python type checker); eslint or biome (TS/JS linter).",
-        "Configured static tools not yet executed in CI workflows: tsc.",
+        "Missing static analysis for detected stack: ruff (Python linter); mypy or pyright (Python type checker).",
+        "Configured static tools not yet executed in CI workflows: biome, tsc.",
         "tsc is configured (tsconfig.json or `typescript` in package.json) but `tsc --noEmit` did not run (capped at 60)."
       ],
       "metrics": {
         "configured_tools": [
+          "biome",
           "tsc"
         ],
         "ci_enforced_tools": [],
         "config_only_tools": [
+          "biome",
           "tsc"
         ],
         "missing_for_stack": [
           "ruff (Python linter)",
-          "mypy or pyright (Python type checker)",
-          "eslint or biome (TS/JS linter)"
+          "mypy or pyright (Python type checker)"
         ],
         "ts_strict": null,
         "type_bypasses": 0,
@@ -231,26 +233,26 @@
     "feedback_loops": {
       "area": "feedback_loops",
       "label": "6. Feedback Loops, CI & Hooks",
-      "verdict": "Needs Work",
-      "score": 42,
+      "verdict": "Strong",
+      "score": 92,
       "warranted": true,
       "not_warranted_reason": "",
-      "summary": "0 CI workflow(s), 0 fake gate(s), 0 dispatch-only, hooks=no.",
+      "summary": "1 CI workflow(s), 0 fake gate(s), 0 dispatch-only, hooks=yes.",
       "evidence": [],
       "strengths": [
+        "1 CI workflow(s) configured with automatic `pull_request` trigger.",
+        "No fake CI gates (`|| true`, `|| bun/npm install`, `continue-on-error: true`) found.",
+        "Local repo/agent hooks configured (1): .githooks/pre-commit.",
         "Reproducible lockfiles present: pnpm-lock.yaml.",
         "Reproducible sandbox/container specs present: Dockerfile."
       ],
-      "gaps": [
-        "No CI workflows detected (`.github/workflows/`, `.gitlab-ci.yml`, or `.circleci/`).",
-        "No local git/pre-commit hooks configured for fast pre-push feedback."
-      ],
+      "gaps": [],
       "metrics": {
-        "workflow_count": 0,
-        "has_pr_trigger_ci": false,
+        "workflow_count": 1,
+        "has_pr_trigger_ci": true,
         "dispatch_only_count": 0,
         "fake_gate_count": 0,
-        "hooks_configured": false,
+        "hooks_configured": true,
         "measured_checks_count": 0,
         "measured_checks_failed": 0,
         "lockfiles": [
@@ -294,14 +296,14 @@
       "score": 92,
       "warranted": true,
       "not_warranted_reason": "",
-      "summary": "24 commits inspected: fix_ratio=0%, reverts=0, bug_patterns=0.",
+      "summary": "25 commits inspected: fix_ratio=0%, reverts=0, bug_patterns=0.",
       "evidence": [],
       "strengths": [
-        "Healthy git history over 24 commit(s): fix ratio 0%, 0 revert(s)."
+        "Healthy git history over 25 commit(s): fix ratio 0%, 0 revert(s)."
       ],
       "gaps": [],
       "metrics": {
-        "commits_inspected": 24,
+        "commits_inspected": 25,
         "fix_commits": 0,
         "fix_ratio": 0.0,
         "revert_count": 0,
@@ -326,18 +328,6 @@
       "verify_cmd": "ruff check --select E722,S110 ."
     },
     {
-      "id": "add-ci-workflow",
-      "title": "Add fail-closed PR CI workflow running lint, typecheck, and tests",
-      "area": "feedback_loops",
-      "priority": "P0",
-      "roi_score": 92,
-      "evidence": "0 workflow files found for 77 source files",
-      "problem_prevented": "Unverified PRs merging broken code without automated checks",
-      "concrete_tool": "GitHub Actions `.github/workflows/ci.yml` triggered on `pull_request` and `push`",
-      "effort": "half-day",
-      "verify_cmd": "ai-sdlc ci --audit --target ."
-    },
-    {
       "id": "configure-python-static-checks",
       "title": "Configure Python static analysis (`ruff` + `mypy`/`pyright`) in `pyproject.toml` and CI",
       "area": "static_analysis",
@@ -348,18 +338,6 @@
       "concrete_tool": "`ruff check .` + `mypy .` (or `pyright`) configured in `pyproject.toml`",
       "effort": "< 1h",
       "verify_cmd": "ruff check . && mypy ."
-    },
-    {
-      "id": "configure-js-ts-linter",
-      "title": "Configure `biome` or `eslint` for TypeScript/JavaScript static checks",
-      "area": "static_analysis",
-      "priority": "P1",
-      "roi_score": 84,
-      "evidence": "112 JS/TS file(s) with neither eslint nor biome configured",
-      "problem_prevented": "Code smells, unsafe `any`, and empty catches propagating across JS/TS modules",
-      "concrete_tool": "`biome.json` (`biome check .`) or flat `eslint.config.mjs` in CI",
-      "effort": "< 1h",
-      "verify_cmd": "npx biome check ."
     },
     {
       "id": "add-state-machine-invariant-checks",
@@ -396,18 +374,6 @@
       "concrete_tool": "Injected clocks, fixed RNG seeds, and offline mock/fixture transport",
       "effort": "half-day",
       "verify_cmd": "python3 -m unittest discover -s tests -v"
-    },
-    {
-      "id": "add-precommit-hooks",
-      "title": "Add lightweight pre-commit / git hook running fast lint and secret checks",
-      "area": "feedback_loops",
-      "priority": "P2",
-      "roi_score": 72,
-      "evidence": "0 hooks configured across 77 source files",
-      "problem_prevented": "Avoidable lint, formatting, and secret issues waiting for slow CI round-trips",
-      "concrete_tool": "`.pre-commit-config.yaml` or `.githooks/pre-commit` running fast checks (< 5s)",
-      "effort": "< 1h",
-      "verify_cmd": "pre-commit run --all-files"
     },
     {
       "id": "split-god-files",
@@ -447,45 +413,9 @@
         "concrete_tool": "`ruff check .` + `mypy .` (or `pyright`) configured in `pyproject.toml`",
         "effort": "< 1h",
         "verify_cmd": "ruff check . && mypy ."
-      },
-      {
-        "id": "configure-js-ts-linter",
-        "title": "Configure `biome` or `eslint` for TypeScript/JavaScript static checks",
-        "area": "static_analysis",
-        "priority": "P1",
-        "roi_score": 84,
-        "evidence": "112 JS/TS file(s) with neither eslint nor biome configured",
-        "problem_prevented": "Code smells, unsafe `any`, and empty catches propagating across JS/TS modules",
-        "concrete_tool": "`biome.json` (`biome check .`) or flat `eslint.config.mjs` in CI",
-        "effort": "< 1h",
-        "verify_cmd": "npx biome check ."
-      },
-      {
-        "id": "add-precommit-hooks",
-        "title": "Add lightweight pre-commit / git hook running fast lint and secret checks",
-        "area": "feedback_loops",
-        "priority": "P2",
-        "roi_score": 72,
-        "evidence": "0 hooks configured across 77 source files",
-        "problem_prevented": "Avoidable lint, formatting, and secret issues waiting for slow CI round-trips",
-        "concrete_tool": "`.pre-commit-config.yaml` or `.githooks/pre-commit` running fast checks (< 5s)",
-        "effort": "< 1h",
-        "verify_cmd": "pre-commit run --all-files"
       }
     ],
     "high_leverage": [
-      {
-        "id": "add-ci-workflow",
-        "title": "Add fail-closed PR CI workflow running lint, typecheck, and tests",
-        "area": "feedback_loops",
-        "priority": "P0",
-        "roi_score": 92,
-        "evidence": "0 workflow files found for 77 source files",
-        "problem_prevented": "Unverified PRs merging broken code without automated checks",
-        "concrete_tool": "GitHub Actions `.github/workflows/ci.yml` triggered on `pull_request` and `push`",
-        "effort": "half-day",
-        "verify_cmd": "ai-sdlc ci --audit --target ."
-      },
       {
         "id": "add-state-machine-invariant-checks",
         "title": "Add stateful property/invariant checks for high-risk domain state machines",
@@ -823,19 +753,22 @@
     },
     "static_analysis": {
       "configured_tools": {
+        "biome": [
+          "biome.json"
+        ],
         "tsc": [
           "package.json"
         ]
       },
       "ci_enforced_tools": [],
       "config_only_tools": [
+        "biome",
         "tsc"
       ],
       "ci_narrowed_tools": {},
       "missing_for_stack": [
         "ruff (Python linter)",
-        "mypy or pyright (Python type checker)",
-        "eslint or biome (TS/JS linter)"
+        "mypy or pyright (Python type checker)"
       ],
       "ts_strict": null,
       "ts_strict_location": "",
@@ -850,15 +783,28 @@
       }
     },
     "ci": {
-      "workflows": [],
-      "workflow_count": 0,
-      "has_pr_trigger_ci": false,
+      "workflows": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "triggers": [
+            "pull_request",
+            "push"
+          ],
+          "has_pr_trigger": true,
+          "dispatch_only": false,
+          "fake_gate_count": 0
+        }
+      ],
+      "workflow_count": 1,
+      "has_pr_trigger_ci": true,
       "dispatch_only_workflows": [],
       "fake_gates": []
     },
     "hooks": {
-      "configured": false,
-      "hooks": []
+      "configured": true,
+      "hooks": [
+        ".githooks/pre-commit"
+      ]
     },
     "agent_instructions": {
       "budget": {
@@ -922,8 +868,8 @@
     "git_history": {
       "is_git": true,
       "branch": "main",
-      "head_sha": "da46daa9ac61d06c680272c552cfd017bb7ca571",
-      "commits_inspected": 24,
+      "head_sha": "8d987154bd6b4b039fccfd703a7f474b8010b98d",
+      "commits_inspected": 25,
       "fix_commits": 0,
       "fix_ratio": 0.0,
       "revert_count": 0,
@@ -931,19 +877,19 @@
       "top_churn_files": [
         {
           "path": "apps/node/src/index.ts",
-          "commits": 2,
+          "commits": 3,
           "fix_commits": 0,
           "commits_without_tests": 0
         },
         {
           "path": "packages/core/src/index.ts",
-          "commits": 2,
+          "commits": 3,
           "fix_commits": 0,
           "commits_without_tests": 0
         },
         {
           "path": "packages/core/src/compose.ts",
-          "commits": 1,
+          "commits": 2,
           "fix_commits": 0,
           "commits_without_tests": 0
         },
