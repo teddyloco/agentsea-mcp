@@ -1,14 +1,22 @@
 {
-  "name": "@agentsea/mcp-console",
-  "version": "1.0.0",
-  "type": "module",
+  "name": "@agentsea-mcp/console",
+  "version": "0.0.0-development",
+  "private": true,
   "license": "Apache-2.0",
-  "main": "./dist/manifest.js",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
-    "build": "node build.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "node build.mjs"
   },
   "dependencies": {
-    "preact": "^10.26.0"
+    "@agentsea-mcp/core": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "preact": "11.3.0"
   }
 }

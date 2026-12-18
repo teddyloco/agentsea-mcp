@@ -1,0 +1,194 @@
+import { useEffect, useState } from 'preact/hooks';
+import type { ConsoleClient, Failure, SessionView } from './api.js';
+import { AuthFrame, FailureNotice, type InputEvent } from './components.js';
+
+/** Why the gateway refused a sign-in, in words a person can act on. */
+export function signInMessage(failure: Failure): string {
+  return signInErrorMessage(failure.code) ?? failure.message;
+}
+
+/**
+ * The words for a sign-in refusal code, from a pasted token or from `/console/callback`
+ * (`?signin_error=`), or undefined for a code the console does not know.
+ */
+export function signInErrorMessage(code: string): string | undefined {
+  switch (code) {
+    case 'invalid_token':
+      return 'The gateway did not accept this token: it is malformed, expired, for another audience, or signed by another issuer.';
+    case 'principal_not_allowed':
+      return 'Only a person (a user access token) may sign in to the console; agent and service tokens may not.';
+    case 'separation_of_duties':
+      return 'This token can call tools (it holds mcp:invoke). Use a token without mcp:invoke, so a browser session never carries agent authority.';
+    case 'insufficient_scope':
+      return 'This token holds neither mcp:manage nor observability:read, so the console would have nothing to show.';
+    case 'token_too_large':
+      return 'This token is longer than the console accepts.';
+    case 'forbidden_origin':
+      return 'The sign-in came from another site and was refused.';
+    case 'authorization_denied':
+      return 'Sign-in was cancelled or not approved at AgentSea.';
+    case 'authorization_failed':
+      return 'AgentSea did not complete the sign-in. Try again.';
+    case 'login_expired':
+      return 'The sign-in took too long or was started in another browser. Try again.';
+    case 'state_mismatch':
+      return 'The sign-in answer did not match the sign-in this browser started, so it was refused. Try again.';
+    case 'exchange_failed':
+      return 'AgentSea did not issue a token for this sign-in. Try again.';
+    case 'temporarily_unavailable':
+      return 'AgentSea or the gateway is unavailable right now. Try again shortly.';
+    case 'rate_limited':
+      return 'Too many sign-ins in a short time. Wait a minute and try again.';
+    case 'audit_unavailable':
+      return 'The sign-in could not be recorded in the audit log, so no session was opened. Try again later.';
+    default:
+      return undefined;
+  }
+}
+
+/** The `signin_error` the callback sent the page back with, removed from the address bar once read. */
+function takeCallbackError(): string | null {
+  if (typeof location === 'undefined') return null;
+  const url = new URL(location.href);
+  const code = url.searchParams.get('signin_error');
+  if (code === null) return null;
+  url.searchParams.delete('signin_error');
+  history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  return code;
+}
+
+/**
+ * The SSO entry, carrying the page the person opened (such as a consent link) as `return_to`, so the
+ * gateway sends them back there after sign-in. The gateway checks the path again before using it.
+ */
+export function loginHref(pathname: string = typeof location === 'undefined' ? '' : location.pathname): string {
+  if (!pathname.startsWith('/console/') || pathname.length > 512) return '/console/login';
+  return `/console/login?return_to=${encodeURIComponent(pathname)}`;
+}
+
+/** Scope names as code, joined with commas and a final "and". */
+function ScopeList({ scopes }: { scopes: readonly string[] }) {
+  return (
+    <>
+      {scopes.map((scope, index) => (
+        <span key={scope}>
+          {index > 0 ? (index === scopes.length - 1 ? ' and ' : ', ') : null}
+          <code>{scope}</code>
+        </span>
+      ))}
+    </>
+  );
+}
+
+export function SignIn({ client, onSignedIn }: { client: ConsoleClient; onSignedIn: (session: SessionView) => void }) {
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const [callbackError] = useState(takeCallbackError);
+  const [sso, setSso] = useState(false);
+  const [scopes, setScopes] = useState<readonly string[]>(['mcp:manage', 'observability:read']);
+
+  useEffect(() => {
+    let live = true;
+    client.signInOptions().then((answer) => {
+      if (!live || !answer.ok) return;
+      setSso(answer.data.authorizationServer === true);
+      if (Array.isArray(answer.data.scopes) && answer.data.scopes.length > 0) setScopes(answer.data.scopes);
+    });
+    return () => {
+      live = false;
+    };
+  }, [client]);
+
+  const submit = async (event: Event) => {
+    event.preventDefault();
+    const value = token.trim();
+    if (!value) return;
+    setBusy(true);
+    setFailure(null);
+    const answer = await client.signIn(value);
+    setBusy(false);
+    // The token leaves the page as soon as the gateway has answered, whatever the answer.
+    setToken('');
+    if (answer.ok) onSignedIn(answer.data.session);
+    else setFailure(answer);
+  };
+
+  const tokenForm = (
+    <>
+      <p>
+        Paste an access token issued to you for this gateway. It must be a user token for this gateway's audience, hold{' '}
+        <code>mcp:manage</code> or <code>observability:read</code>, and must not hold <code>mcp:invoke</code>.
+      </p>
+      <p class="meta">
+        The gateway checks the token, then keeps it sealed in an HttpOnly cookie for at most eight hours or until the
+        token expires. This page never stores it.
+      </p>
+      <form onSubmit={submit} aria-label="Sign in with an access token">
+        <label class="field-label" for="console-token">
+          Access token
+        </label>
+        <input
+          id="console-token"
+          type="password"
+          autocomplete="off"
+          spellcheck={false}
+          required
+          maxLength={2400}
+          value={token}
+          onInput={(event: InputEvent) => setToken(event.currentTarget.value)}
+        />
+        <button
+          type="submit"
+          class={sso ? 'button-block' : 'primary button-block'}
+          disabled={busy || token.trim() === ''}
+          aria-busy={busy}
+        >
+          {busy ? 'Checking…' : 'Sign in'}
+        </button>
+      </form>
+    </>
+  );
+
+  return (
+    <AuthFrame>
+      <h1>Sign in to the console</h1>
+      {callbackError !== null ? (
+        <div class="notice notice-error" role="alert">
+          {signInErrorMessage(callbackError) ?? 'The sign-in did not complete. Try again.'}
+        </div>
+      ) : null}
+      {sso ? (
+        <>
+          <p>
+            Sign in with your AgentSea account. The console asks only for <ScopeList scopes={scopes} />, never{' '}
+            <code>mcp:invoke</code>.
+          </p>
+          <p class="meta">
+            The gateway keeps your tokens sealed in an HttpOnly cookie and renews the access token as it expires, for at
+            most eight hours. Signing out revokes the renewal at AgentSea.
+          </p>
+          {/* A full navigation: the gateway redirects to AgentSea, so the in-app router must not take it. */}
+          <a class="button-primary button-block" href={loginHref()} data-native="true">
+            Sign in with AgentSea
+          </a>
+          <details class="sign-in-fallback">
+            <summary>Sign in with an access token instead</summary>
+            {tokenForm}
+          </details>
+        </>
+      ) : (
+        tokenForm
+      )}
+      {failure ? (
+        failure.kind === 'offline' || failure.kind === 'rate_limited' || failure.kind === 'unavailable' ? (
+          <FailureNotice failure={failure} />
+        ) : (
+          <div class="notice notice-error" role="alert">
+            {signInMessage(failure)}
+          </div>
+        )
+      ) : null}
+    </AuthFrame>
+  );
+}

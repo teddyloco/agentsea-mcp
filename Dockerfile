@@ -1,78 +1,43 @@
-# syntax=docker/dockerfile:1.7
-# AgentSea MCP Gateway — Multi-Stage Non-Root Production Image (Apache-2.0)
+# syntax=docker/dockerfile:1
+# Self-hosted AgentSea MCP gateway: the Node adapter (apps/node) bundled into one file and run as a
+# non-root user. Gateway state lives in a SQLite file on the /data volume.
 
-FROM node:22-alpine AS builder
-WORKDIR /app
+# node:22.23.5-alpine3.24, pinned by digest. Bump the tag and digest together.
+ARG NODE_IMAGE=node:22.23.5-alpine3.24@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
 
+FROM ${NODE_IMAGE} AS build
+WORKDIR /src
+# pnpm comes from the packageManager field of package.json through corepack.
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
-
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
-COPY packages/core/package.json packages/core/package.json
-COPY packages/console/package.json packages/console/package.json
-COPY apps/node/package.json apps/node/package.json
-
-# Align ephemeral workspace importer when .dockerignore omits test/
-RUN mkdir -p test/conformance && \
-    printf '{"name":"@agentsea/mcp-conformance","version":"1.0.0","private":true,"type":"module","devDependencies":{"@agentsea/mcp-gateway":"workspace:*","@agentsea/mcp-gateway-node":"workspace:*"}}\n' > test/conformance/package.json
-
-RUN pnpm install --frozen-lockfile
-
-COPY packages/core packages/core
-COPY packages/console packages/console
-COPY apps/node apps/node
-
-RUN pnpm --filter @agentsea/mcp-gateway build && \
-    pnpm --filter @agentsea/mcp-console build && \
-    pnpm --filter @agentsea/mcp-gateway-node build
-
-FROM node:22-alpine AS prod-deps
-WORKDIR /app
-
-RUN corepack enable
-
+# Manifests and the lockfile first, so the dependency layer is rebuilt only when they change. Every
+# workspace manifest is copied because the frozen lockfile describes the whole workspace.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY packages/core/package.json packages/core/package.json
-COPY packages/console/package.json packages/console/package.json
-COPY apps/node/package.json apps/node/package.json
+COPY packages/core/package.json packages/core/
+COPY packages/console/package.json packages/console/
+COPY apps/node/package.json apps/node/
+COPY apps/worker/package.json apps/worker/
+COPY apps/fixture-upstream/package.json apps/fixture-upstream/
+COPY test/conformance/package.json test/conformance/
+RUN pnpm install --frozen-lockfile --filter "@agentsea-mcp/node..."
+COPY . .
+RUN pnpm --filter @agentsea-mcp/node build
 
-RUN mkdir -p test/conformance && \
-    printf '{"name":"@agentsea/mcp-conformance","version":"1.0.0","private":true,"type":"module","devDependencies":{"@agentsea/mcp-gateway":"workspace:*","@agentsea/mcp-gateway-node":"workspace:*"}}\n' > test/conformance/package.json
-
-RUN pnpm install --frozen-lockfile --prod
-
-FROM node:22-alpine AS runtime
-WORKDIR /app
-
+FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production \
-    HOST=0.0.0.0 \
+    AGENTSEA_MCP_HOST=0.0.0.0 \
     PORT=8787 \
-    AUTH_MODE=personal \
-    DATABASE_PATH=/app/data/gateway.db \
-    ARTIFACTS_DIR=/app/data/artifacts \
-    CONSOLE_ENABLED=true \
-    CONSOLE_DIST_DIR=/app/packages/console/dist
-
-COPY --from=prod-deps /app/package.json ./package.json
-COPY --from=prod-deps /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
-COPY --from=prod-deps /app/node_modules ./node_modules
-COPY --from=prod-deps /app/packages/core/package.json ./packages/core/package.json
-COPY --from=prod-deps /app/packages/core/node_modules ./packages/core/node_modules
-COPY --from=prod-deps /app/packages/console/package.json ./packages/console/package.json
-COPY --from=prod-deps /app/apps/node/package.json ./apps/node/package.json
-COPY --from=prod-deps /app/apps/node/node_modules ./apps/node/node_modules
-
-COPY --from=builder /app/packages/core/dist ./packages/core/dist
-COPY --from=builder /app/packages/console/dist ./packages/console/dist
-COPY --from=builder /app/apps/node/dist ./apps/node/dist
-
-RUN mkdir -p /app/data/artifacts && chown -R node:node /app/data
-
+    DATABASE_PATH=/data/agentsea-mcp.db
+WORKDIR /app
+# The bundle is self-contained: no node_modules and no package manager. Only the JavaScript ships;
+# the build's sourcemaps stay out of the image. Files stay owned by root, so the runtime user can
+# write only to /data, which is owner-only because it holds sealed credentials and audit.
+COPY --from=build /src/apps/node/dist/*.js ./
+COPY LICENSE ./
+RUN mkdir -p /data && chown node:node /data && chmod 700 /data
 USER node
-
-VOLUME ["/app/data"]
+VOLUME ["/data"]
 EXPOSE 8787
-
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:8787/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
-
-CMD ["node", "apps/node/dist/index.js"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["node", "healthcheck.js"]
+# node:sqlite still prints an ExperimentalWarning on Node 22; it is expected and not actionable.
+CMD ["node", "--disable-warning=ExperimentalWarning", "main.js"]

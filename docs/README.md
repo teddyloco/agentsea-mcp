@@ -1,0 +1,30 @@
+# Documentation
+
+Code, tests and configuration own what the gateway does and how. These documents explain why and
+point to the owning source. Start with the root [README](../README.md) for the overview, then the
+[features reference](features.md) for everything the gateway does today.
+
+| Question                                                  | Read                                                          |
+| --------------------------------------------------------- | ------------------------------------------------------------- |
+| What does the gateway do today, in detail?                | [Features reference](features.md)                             |
+| Which environment variables does it read?                 | [Configuration reference](configuration.md)                   |
+| How do I self-host on Node or Docker?                     | [Self-hosting guide](self-hosting.md)                         |
+| How do I build, test and run it locally?                  | [Development](development.md)                                 |
+| How are releases cut and staging/production deployed?     | [Release and deploy](release-and-deploy.md)                   |
+| What can go wrong, what is mitigated, what is still open? | [Threat model](threat-model.md)                               |
+| Which token and scope does an operation need?             | [Auth contract and scope registry](auth-contract.md)          |
+| What does the management API accept and answer?           | [OpenAPI 3.1 contract](openapi.yaml)                          |
+| What does each usage figure count, in which unit?         | [Usage data dictionary](usage-data-dictionary.md)             |
+| How do I set up and use subscription quota sharing?       | [Subscriptions guide](subscriptions.md)                       |
+| What is in a `subscriptions/v1` quota snapshot?           | [Subscriptions fixtures](conformance/subscriptions/v1/)       |
+| How is the web console built, served and themed?          | [Web console](console.md)                                     |
+| Which hosts and clients are known to work?                | [Support matrix](support-matrix.md)                           |
+| Which extensions and protocol eras are bridged, tested?   | [Compatibility matrix](conformance/compatibility-matrix.json) |
+| How does First-Party API on the gateway match the old MCP?  | [First-Party API compatibility](first-party-api-compatibility.md) |
+| Why is the architecture shaped this way?                  | [Architecture decisions](adr/)                                |
+| How do I report a vulnerability?                          | [SECURITY.md](../SECURITY.md)                                 |
+
+## Records
+
+[Phase 0 evidence report](phase-0-evidence.md) is a dated snapshot of the evidence gathered for
+the Phase 0 go/no-go review. It is not current authority; re-run its checks before relying on it.

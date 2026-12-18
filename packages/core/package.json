@@ -1,31 +1,27 @@
 {
-  "name": "@agentsea/mcp-gateway",
-  "version": "1.0.0",
-  "type": "module",
+  "name": "@agentsea-mcp/core",
+  "version": "0.0.0-development",
+  "private": true,
   "license": "Apache-2.0",
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "type": "module",
   "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    },
-    "./contracts": {
-      "types": "./dist/contracts.d.ts",
-      "import": "./dist/contracts.js"
-    },
-    "./sqlite": {
-      "types": "./dist/store/sqlite.d.ts",
-      "import": "./dist/store/sqlite.js"
-    }
+    ".": "./src/index.ts",
+    "./node-sqlite": "./src/store/node-sqlite.ts",
+    "./fs-storage": "./src/artifacts/fs-storage.ts",
+    "./console-api": "./src/console/api-types.ts",
+    "./openapi": "./src/openapi/document.ts"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
-    "hono": "^4.7.0",
-    "jose": "^6.0.0",
-    "zod": "^3.24.2"
-  }
+    "@cfworker/json-schema": "4.1.6",
+    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/server": "2.5.0",
+    "hono": "4.13.23",
+    "jose": "6.2.19",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {}
 }

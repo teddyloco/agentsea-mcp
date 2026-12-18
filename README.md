@@ -1,19 +1,123 @@
-# AgentSea MCP Gateway (`@agentsea/mcp-gateway`)
+# AgentSea MCP
 
-Dual-Mode Open-Core MCP Tool & Skill Capability Gateway by **AgentSea** (`https://mcp.agentsea.space`), built under Apache-2.0 with `ai-sdlc` (`AGS-BA` + `AGS-Builder` + Deterministic Layers + Armor).
+**English** | [Tiếng Việt](README.vi.md)
 
-- **Mode A (Personal / Solo Free Self-Host):** `AUTH_MODE=personal` (constant-time SHA-256 PAT) or `AUTH_MODE=disabled` (loopback-only), zero external OAuth required, 1-command Node/Docker startup.
-- **Mode B (Hosted Multi-User & Monetization):** `AUTH_MODE=required` (OAuth 2.1 JWKS RFC 9728/8707), strict tenant isolation, tiered plan quotas (`free` / `pro` / `team`), and Paid Skill Kit leases (`900s`).
-- **Coexists with `ags-gateway-shield`:** `ags-gateway-shield` routes LLM model inference; `@agentsea/mcp-gateway` routes MCP tools, skills, federation, quarantine, approvals, jobs, webhooks, and artifacts, with a read-only `shield_quota_status` bridge.
+An open-source, self-hostable **capability gateway for AI agents**. It serves Skills over MCP and
+lets each user put their own upstream MCP servers behind one policy-aware endpoint, with AgentSea
+OAuth sign-in. Apache-2.0.
 
-## Architecture
+> Build once. Manage centrally. Deploy anywhere. Use with any compatible agent.
 
-- `packages/core` — `@agentsea/mcp-gateway`: domain modules, Streamable HTTP MCP transport, Skills over MCP, MCP-over-MCP Federation + SHA-256 Quarantine, AES-256-GCM Vault, SSRF guard, Policy/Approvals/SoD, BM25 Discovery, Durable Jobs, Outbox Webhooks, FS Artifacts, Observability, REST `/api/v1/*`.
-- `packages/console` — `@agentsea/mcp-console`: static Preact SPA (`--ags-*`, `AS` monogram, EN/VI, zero CDN, strict CSP).
-- `apps/node` — `@agentsea/mcp-gateway-node`: Node.js >=22.13 runtime entrypoint + Docker non-root packaging.
-- `test/conformance` — protocol, dual-mode, isolation, and 3-mutant security verification suite.
-- `docs/mcp-gateway/` — `AGS-BA` SRS/Flow/Wireframe/Prototype/API-Map/UserStories/Data-Model, `TECH-SPEC.md`, `PLAN-10-WORKERS.md`, `LAYERS.md`, and `armor/`.
+| Endpoint                                | Environment                      |
+| --------------------------------------- | -------------------------------- |
+| `https://mcp.agentsea.space/mcp`         | Production                       |
+| `https://staging.mcp.agentsea.space/mcp` | Staging (beta builds from `dev`) |
+
+## Key features
+
+- **Remote MCP endpoint.** Stateless Streamable HTTP on the official TypeScript SDK v2. One handler
+  serves both 2026-07-28 and 2025-era clients.
+- **Skills over MCP.** Native `skills/list`, `skills/get` and digest-verified `resources/read`, plus
+  compatibility tools for hosts without native skills support.
+- **MCP over MCP gateway.** Each user connects their own upstream MCP servers. Agents work through a
+  small set of meta-tools (search, inspect, call) instead of loading every upstream tool, and every
+  call runs the owner's policies, approvals and exposure profile.
+- **Safe by default.** Upstream credentials are sealed with AES-256-GCM and never shown again.
+  Upstream traffic goes through an SSRF-safe fetch. Caller tokens are never forwarded upstream.
+- **Discovery and routing.** One search ranks the tools, skills, resources and prompts a caller may
+  use, and a deterministic Decision Layer recommends the best few for a task. It needs no model key.
+- **AgentSea OAuth.** RFC 9728 metadata, local JWT verification, scope challenges hosts understand,
+  and service principals (client credentials) for machine access.
+- **Management API.** Owner-scoped REST API under `/api/v1`, described by an
+  [OpenAPI 3.1 contract](docs/openapi.yaml).
+- **Runs anywhere.** One portable core on Cloudflare Workers, Node 22.13+ or Docker, with the same
+  conformance suite run against each adapter.
+
+The full, detailed list is in the [features reference](docs/features.md).
+
+## Optional and preview features
+
+These are off by default on a self-hosted instance. The hosted columns show what
+[`apps/worker/wrangler.jsonc`](apps/worker/wrangler.jsonc) turns on, not a live check.
+
+| Feature                                                             | Flag                          | Staging | Production |
+| ------------------------------------------------------------------- | ----------------------------- | :-----: | :--------: |
+| Personal skill library                                              | `SKILL_LIBRARY_ENABLED`       |   on    |     on     |
+| Paid kit skills (staging lists and leases but cannot read content)  | `KIT_SKILLS_ENABLED`          |   on    |     on     |
+| Web console at `/console`                                           | `CONSOLE_ENABLED`             |   on    |     on     |
+| Durable jobs and MCP Tasks                                          | `MCP_TASKS_ENABLED`           |   on    |     on     |
+| MCP Events webhooks                                                 | `MCP_EVENTS_ENABLED`          |   on    |     on     |
+| MCP Apps views                                                      | `MCP_APPS_ENABLED`            |   on    |     on     |
+| Artifacts                                                           | `ARTIFACTS_ENABLED`           |   on    |     on     |
+| Hybrid observability                                                | `OBSERVABILITY_ENABLED`       |   on    |     on     |
+| Subscription quota sharing                                          | `SUBSCRIPTIONS_ENABLED`       |   on    |    off     |
+| SkillX packages beside built-in skills                              | `SKILLX_PACKAGES`             |   off   |    off     |
+| Semantic rerank with the owner's own model key                      | `DECISION_RERANK_ENABLED`     |   off   |    off     |
+| Upstream MCP Apps federation                                        | `MCP_APPS_FEDERATION_ENABLED` |   off   |    off     |
+| Account and Contributor modules                                     | `MODULES=account,contributor` |   off   |    off     |
+| Enterprise-Managed Authorization (not yet verified with a real IdP) | `EMA_ENABLED`                 |   off   |    off     |
+
+**In development, not released:** API over MCP workflows, connection monitoring and a response cache
+([PR #177](https://github.com/teddyloco/agentsea-mcp/pull/177)). The roadmap lives in the
+[v1.0 epic (#1)](https://github.com/teddyloco/agentsea-mcp/issues/1) and
+[MCP over MCP (#2)](https://github.com/teddyloco/agentsea-mcp/issues/2).
+
+## Quickstart
+
+### Use the hosted gateway
+
+Add the endpoint as a remote MCP server (Streamable HTTP). In Claude Code:
+
+```bash
+claude mcp add --transport http agentsea https://mcp.agentsea.space/mcp
+```
+
+Sign in with AgentSea when your host asks, then call `server_info` to see the protocol versions,
+enabled modules, capability registry and your granted scopes. Opening the gateway root (`/`) in a
+browser shows a landing page; other clients get a JSON service description.
+
+### Run it locally
+
+Requires Node 22.13+ and pnpm 9.
+
+```bash
+pnpm install
+pnpm --filter @agentsea-mcp/worker dev   # http://127.0.0.1:8787/mcp, auth disabled on loopback
+```
+
+### Self-host with Docker
+
+```bash
+docker compose up -d --build   # non-root image, port published on 127.0.0.1 only
+```
+
+Put your settings in a `.env` file next to `compose.yaml` and never commit it. Before serving remote
+clients, read the [self-hosting guide](docs/self-hosting.md): it covers TLS, the owner pin
+(`GATEWAY_OWNER_SUBJECT`), registration with the AgentSea authorization server, and backups.
+
+## Documentation
+
+| Topic                                  | Read                                                            |
+| -------------------------------------- | --------------------------------------------------------------- |
+| Everything the gateway does, in detail | [Features reference](docs/features.md)                          |
+| Environment variables                  | [Configuration reference](docs/configuration.md)                |
+| Self-host on Node or Docker            | [Self-hosting guide](docs/self-hosting.md)                      |
+| Layout, commands and tests             | [Development](docs/development.md)                              |
+| Releases, staging and production       | [Release and deploy](docs/release-and-deploy.md)                |
+| Tokens and scopes                      | [Auth contract](docs/auth-contract.md)                          |
+| Risks and mitigations                  | [Threat model](docs/threat-model.md)                            |
+| Web console                            | [Console](docs/console.md), [user guide](docs/console-guide.md) |
+| Known-good hosts and clients           | [Support matrix](docs/support-matrix.md)                        |
+| Why it is built this way               | [Architecture decisions](docs/adr/)                             |
+| All docs                               | [Docs index](docs/README.md)                                    |
+
+## Contributing
+
+Pull requests target `dev` and use Conventional Commit titles. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
-Apache License 2.0 — see [LICENSE](./LICENSE), [NOTICE](./NOTICE), and [TRADEMARKS.md](./TRADEMARKS.md).
+AgentSea MCP Gateway is licensed under the Apache License, Version 2.0 ([`LICENSE`](LICENSE)).
+Modification notices and third-party notices are maintained in [`NOTICE`](NOTICE), and trademark
+boundaries are documented in [`TRADEMARKS.md`](TRADEMARKS.md). Power by AgentSea with love.

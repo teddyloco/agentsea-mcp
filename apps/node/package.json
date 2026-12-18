@@ -1,16 +1,29 @@
 {
-  "name": "@agentsea/mcp-gateway-node",
-  "version": "1.0.0",
-  "type": "module",
+  "name": "@agentsea-mcp/node",
+  "version": "0.0.0-development",
+  "private": true,
   "license": "Apache-2.0",
-  "main": "./dist/index.js",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "start": "node dist/index.js"
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "node build.mjs",
+    "start": "node --disable-warning=ExperimentalWarning dist/main.js"
   },
   "dependencies": {
-    "@agentsea/mcp-gateway": "workspace:*",
-    "@hono/node-server": "^1.13.8"
+    "@agentsea-mcp/console": "workspace:*",
+    "@agentsea-mcp/core": "workspace:*",
+    "@hono/node-server": "2.1.11",
+    "hono": "4.13.23",
+    "undici": "6.29.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }

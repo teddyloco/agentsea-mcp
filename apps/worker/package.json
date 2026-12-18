@@ -1,0 +1,22 @@
+{
+  "name": "@agentsea-mcp/worker",
+  "version": "0.0.0-development",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "dev": "wrangler dev",
+    "deploy:staging": "node ../../scripts/deploy.mjs --env staging",
+    "deploy:production": "node ../../scripts/deploy.mjs --env production"
+  },
+  "dependencies": {
+    "@agentsea-mcp/console": "workspace:*",
+    "@agentsea-mcp/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
+    "wrangler": "4.170.0"
+  }
+}

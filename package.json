@@ -1,26 +1,40 @@
 {
-  "name": "@agentsea/mcp-gateway-monorepo",
-  "version": "1.0.0",
+  "name": "agentsea-mcp",
   "private": true,
-  "type": "module",
+  "version": "0.0.0-development",
+  "description": "Open-source, self-hostable Universal Capability Gateway for AI agents: Skills over MCP and MCP over MCP.",
   "license": "Apache-2.0",
-  "description": "AgentSea MCP Gateway — Dual-Mode Open-Core MCP Tool & Skill Gateway (https://mcp.agentsea.space)",
+  "type": "module",
+  "packageManager": "pnpm@9.15.5",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.13"
   },
   "scripts": {
+    "typecheck": "pnpm -r --parallel typecheck",
+    "test": "pnpm -r test",
+    "test:changed": "node scripts/test-changed.mjs",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "openapi": "node scripts/openapi.mjs",
     "build": "pnpm -r build",
-    "typecheck": "pnpm -r typecheck",
-    "test": "vitest run packages/core/test/",
-    "test:conformance": "vitest run test/conformance/",
-    "test:mutants": "vitest run test/conformance/mutants.test.ts",
-    "test:all": "vitest run",
-    "start": "pnpm --filter @agentsea/mcp-gateway-node start"
+    "deploy:staging": "node scripts/deploy.mjs --env staging",
+    "deploy:production": "node scripts/deploy.mjs --env production",
+    "smoke:staging": "node scripts/smoke.mjs https://staging.mcp.agentsea.space/mcp",
+    "smoke:production": "node scripts/smoke.mjs https://mcp.agentsea.space/mcp",
+    "test:subscriptions": "pnpm --filter @agentsea-mcp/core exec vitest run test/e2e && pnpm --filter @agentsea-mcp/conformance exec vitest run subscriptions-adapters",
+    "subscriptions:live-check:staging": "node scripts/subscriptions-live-check.mjs https://staging.mcp.agentsea.space/mcp",
+    "apps:reference-host": "node scripts/apps-reference-host.mjs"
   },
   "devDependencies": {
-    "@types/node": "^22.15.0",
-    "esbuild": "^0.25.0",
-    "typescript": "^5.8.0",
-    "vitest": "^3.1.0"
+    "@biomejs/biome": "2.6.9",
+    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/ext-apps": "2.1.0",
+    "@modelcontextprotocol/server": "2.5.0",
+    "@types/node": "^24.10.1",
+    "conventional-changelog-conventionalcommits": "10.4.1",
+    "esbuild": "0.28.2",
+    "semantic-release": "26.0.1",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
   }
 }

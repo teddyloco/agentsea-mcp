@@ -1,0 +1,139 @@
+// Cloudflare Workers deployment for AgentSea MCP.
+// Two environments: staging (from dev) and production (from main). scripts/deploy.mjs deploys one
+// of them and refuses when the selected environment routes any host other than its own.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "agentsea-mcp-dev",
+  // Set CLOUDFLARE_ACCOUNT_ID in your environment or add your own Cloudflare account_id here.
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // `enable_request_signal` delivers client disconnects on `request.signal`, so cancelling a JSON-mode
+  // `mcp_call_tool` response aborts the upstream call too (not only a cancelled SSE body). Environments
+  // inherit these flags; none overrides them.
+  "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
+  "workers_dev": false,
+  "observability": { "enabled": true },
+  // Builds the web console bundle (packages/console/generated/console-assets.js) that src/index.ts
+  // imports when CONSOLE_ENABLED is on; it runs before every `wrangler dev` and `wrangler deploy`.
+  "build": { "command": "node ../../packages/console/build.mjs", "watch_dir": "../../packages/console/src" },
+  // Every 15 minutes: purge expired audit events and rate limit counters, then refresh due upstream
+  // catalogs (the `scheduled` handler in src/index.ts). `triggers` is inheritable, but each
+  // environment repeats it so a deployed schedule is explicit and changes in one reviewed place.
+  // Each run holds a budget sized for Workers Free by default (45 D1 queries, 50 fetches), so it
+  // refreshes at most 2 catalogs; on Workers Paid set `SCHEDULED_RUN_BUDGET` to `paid` and raise
+  // `SCHEDULED_REFRESH_LIMIT` (1 to 100) to refresh more per run (see README).
+  "triggers": { "crons": ["*/15 * * * *"] },
+  "vars": {
+    "MCP_RESOURCE_URL": "http://127.0.0.1:8787/mcp",
+    "OAUTH_ISSUER": "https://staging.agentsea.io",
+    "AUTH_MODE": "disabled",
+    "DEPLOY_ENV": "local"
+  },
+  // `wrangler dev` uses a local SQLite copy of this binding; it never touches the remote database.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "agentsea-mcp-local", "database_id": "00000000-0000-0000-0000-000000000000" }
+  ],
+  "env": {
+    "staging": {
+      "name": "agentsea-mcp-staging",
+      "workers_dev": false,
+      "routes": [{ "pattern": "staging.mcp.agentsea.space", "custom_domain": true }],
+      "triggers": { "crons": ["*/15 * * * *"] },
+      "vars": {
+        "MCP_RESOURCE_URL": "https://staging.mcp.agentsea.space/mcp",
+        "OAUTH_ISSUER": "https://staging.agentsea.io",
+        "AUTH_MODE": "required",
+        "DEPLOY_ENV": "staging",
+        "MODULES": "gateway",
+        // Advertises the MCP Tasks extension and serves catalog refreshes as tasks (see README).
+        "MCP_TASKS_ENABLED": "true",
+        // Mounts the MCP Events webhook subscriptions under /api/v1/events and delivers signed
+        // webhooks (ADR 0015); the native Events extension stays unadvertised.
+        "MCP_EVENTS_ENABLED": "true",
+        // Serves the eight read-only gateway-owned MCP Apps views on the 2026-07-28 era (ADR 0024),
+        // so a shipping MCP Apps host can be checked against staging.
+        "MCP_APPS_ENABLED": "true",
+        // Serves the observability tools and /api/v1/observability and advertises observability:read
+        // (ADR 0019); the authorization server must issue the scope first.
+        "OBSERVABILITY_ENABLED": "true",
+        // Serves the web console at /console (ADR 0023). A person signs in with their own access
+        // token, which must not hold mcp:invoke; DATA_ENCRYPTION_KEYS seals the session cookie.
+        "CONSOLE_ENABLED": "true",
+        // The console's public client (no secret, token_endpoint_auth_method none) registered at the
+        // staging authorization server with redirect URI
+        // https://staging.mcp.agentsea.space/console/callback. It turns on "Sign in with AgentSea"
+        // (authorization code with PKCE); the sealed session renews its access token with the
+        // refresh token. Pasting a token keeps working.
+        "CONSOLE_OAUTH_CLIENT_ID": "agentsea_console_staging_client_id", // gitleaks:allow (a public OAuth client id, not a secret)
+        // Device-managed subscription quota (ADR 0027, docs/subscriptions.md): the subscription_*
+        // tools, /api/v1/subscriptions and the device pairing API, with every decision pinned to
+        // CONSOLE_OAUTH_CLIENT_ID above (startup refuses the flag without it). Staging only;
+        // SUBSCRIPTION_SCHEDULING_ENABLED and SUBSCRIPTIONS_OPENCODE_GO_GATEWAY_ENABLED stay unset (off).
+        "SUBSCRIPTIONS_ENABLED": "true",
+        // Serves the artifact gateway (ADR 0017) with bytes in the ARTIFACTS bucket below.
+        // ARTIFACTS_TRANSFER_HOSTS stays unset, so `artifact_pull` refuses every URL on staging.
+        "ARTIFACTS_ENABLED": "true",
+        // Each person's library of public SkillX releases (ADR 0020); verified bytes are kept in
+        // the ARTIFACTS bucket so installed skills keep serving while SkillX is down.
+        "SKILL_LIBRARY_ENABLED": "true",
+        // Each person's paid AgentSea kit skills, synced from the kits they own and read under
+        // per-person entitlement leases (issue #69). Needs the library and the gateway client.
+        // SkillX accepts only leases agentsea.io issued for the production resource, so on
+        // staging the sync lists and leases but SkillX refuses the reads; see README.
+        "KIT_SKILLS_ENABLED": "true",
+        // The confidential client the authorization server registers for RFC 8693 token exchange.
+        // Its secret is the AGENTSEA_MCP_GATEWAY_CLIENT_SECRET Worker secret.
+        "AGENTSEA_MCP_GATEWAY_CLIENT_ID": "agentsea-mcp-gateway"
+      },
+      // DATA_ENCRYPTION_KEYS (and DATA_ENCRYPTION_KEY_ID once rotated) and
+      // AGENTSEA_MCP_GATEWAY_CLIENT_SECRET are Worker secrets. The client ID and the secret are set
+      // together or not at all. The account and contributor modules also need ACCOUNT_API_AUDIENCE
+      // and CONTRIBUTOR_API_AUDIENCE before they can be enabled.
+      // Artifact bytes; the scheduled GC removes expired objects, so the bucket has no lifecycle rule.
+      "r2_buckets": [{ "binding": "ARTIFACTS", "bucket_name": "agentsea-mcp-artifacts-staging" }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "agentsea-mcp-staging",
+          "database_id": "00000000-0000-0000-0000-000000000001"
+        }
+      ]
+    },
+    "production": {
+      "name": "agentsea-mcp",
+      "workers_dev": false,
+      "routes": [{ "pattern": "mcp.agentsea.space", "custom_domain": true }],
+      "triggers": { "crons": ["*/15 * * * *"] },
+      // Mirrors env.staging against the production authorization server and host.
+      "vars": {
+        "MCP_RESOURCE_URL": "https://mcp.agentsea.space/mcp",
+        "OAUTH_ISSUER": "https://agentsea.space",
+        "AUTH_MODE": "required",
+        "DEPLOY_ENV": "production",
+        "MODULES": "gateway",
+        "MCP_TASKS_ENABLED": "true",
+        "MCP_EVENTS_ENABLED": "true",
+        "MCP_APPS_ENABLED": "true",
+        "OBSERVABILITY_ENABLED": "true",
+        "CONSOLE_ENABLED": "true",
+        // Public PKCE client registered at https://agentsea.space for the console sign-in
+        // (redirect URI https://mcp.agentsea.space/console/callback).
+        "CONSOLE_OAUTH_CLIENT_ID": "agentsea_console_production_client_id", // gitleaks:allow (a public OAuth client id, not a secret)
+        "ARTIFACTS_ENABLED": "true",
+        "SKILL_LIBRARY_ENABLED": "true",
+        "KIT_SKILLS_ENABLED": "true",
+        "AGENTSEA_MCP_GATEWAY_CLIENT_ID": "agentsea-mcp-gateway"
+      },
+      // Same Worker secrets as staging, put with `wrangler secret put <name> --env production`.
+      "r2_buckets": [{ "binding": "ARTIFACTS", "bucket_name": "agentsea-mcp-artifacts-production" }],
+      // Created once with `wrangler d1 create agentsea-mcp-production` (docs/release-and-deploy.md, "Production deploy").
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "agentsea-mcp-production",
+          "database_id": "00000000-0000-0000-0000-000000000002"
+        }
+      ]
+    }
+  }
+}

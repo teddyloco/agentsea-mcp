@@ -1,12 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": {
-    "rootDir": "src",
-    "outDir": "dist",
-    "jsx": "react-jsx",
-    "jsxImportSource": "preact",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "noEmit": true
-  },
-  "include": ["src/**/*.ts", "src/**/*.tsx"]
+  "compilerOptions": { "types": [], "jsx": "react-jsx", "jsxImportSource": "preact" },
+  "include": ["src", "test", "generated"]
 }
