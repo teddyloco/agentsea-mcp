@@ -419,6 +419,15 @@ export function parseConfig(env: Record<string, string | undefined>, defaults: {
   const personal = invoke !== undefined || admin !== undefined;
   if (personal && env.AUTH_MODE === 'disabled') throw new Error('Personal tokens require authentication');
   const patOnly = personal && env.OAUTH_ISSUER === undefined;
+  if (patOnly) {
+    // These need real AgentSea sign-in (OAUTH_ISSUER): with only a personal bearer there is no
+    // authorization server to sign the console in, to exchange tokens for kits or to link an IdP.
+    for (const flag of ['CONSOLE_ENABLED', 'KIT_SKILLS_ENABLED', 'EMA_ENABLED']) {
+      if (parseBoolean(env, flag)) {
+        throw new Error(`${flag}=true needs OAUTH_ISSUER: personal tokens alone (PAT-only) cannot serve it`);
+      }
+    }
+  }
   const issuer = patOnly ? new URL(resourceUrl).origin : requireUrl(env, 'OAUTH_ISSUER');
   const authMode = (env.AUTH_MODE ?? 'required') as AuthMode;
   if (!AUTH_MODES.includes(authMode)) throw new Error(`AUTH_MODE must be one of ${AUTH_MODES.join(', ')}`);

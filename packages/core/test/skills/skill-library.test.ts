@@ -93,10 +93,10 @@ describe('skill library', () => {
   });
 
   it('serves the projected AgentSea skill with matching resource metadata after an offline restart', async () => {
-    const identity = '@agentsea/plan';
+    const identity = '@bestagentkits/plan';
     const version = '0.1.0';
-    const uri = 'skill://agentsea-io/plan/SKILL.md';
-    const guide = 'skill://agentsea-io/plan/references/guide.md';
+    const uri = 'skill://bestagentkits/plan/SKILL.md';
+    const guide = 'skill://bestagentkits/plan/references/guide.md';
     const owner = principal('user-1');
     const otherOwner = principal('user-2');
     const { db, library, registry, storage } = await setup([]);
@@ -143,7 +143,7 @@ describe('skill library', () => {
   });
 
   it.each([
-    ['@agentsea/plan', 'ak:other'],
+    ['@bestagentkits/plan', 'ak:other'],
     ['@acme/plan', 'ak:plan'],
   ])('refuses the signed skill %s with frontmatter name %s', async (identity, name) => {
     const { library, registry } = await setup([]);
@@ -251,7 +251,7 @@ describe('skill library', () => {
 
   it('refuses reserved and malformed identities, unknown packages and non-SemVer versions', async () => {
     const { library } = await setup();
-    await expectRefusal(library.install('user-1', '@agentsea/engineer'), 'entitlement_required');
+    await expectRefusal(library.install('user-1', '@agentkit/engineer'), 'entitlement_required');
     await expectRefusal(library.install('user-1', 'acme/notes'), 'invalid_request');
     await expectRefusal(library.install('user-1', PACKAGE, 'latest'), 'invalid_request');
     await expectRefusal(library.install('user-1', PACKAGE, '9.9.9'), 'not_found');

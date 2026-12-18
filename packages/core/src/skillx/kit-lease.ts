@@ -24,7 +24,7 @@ import type { Principal } from '../auth/principal.js';
 import type { DelegatedToken, TokenExchanger } from '../auth/token-exchange.js';
 import type { GatewayConfig } from '../config.js';
 import { SKILLX_DEFAULT_BASE_URL } from './client.js';
-import { type KitBinding, kitBindingCovers, verifyKitBinding } from './kit-binding.js';
+import { KIT_IDENTITY_PATTERN, type KitBinding, kitBindingCovers, verifyKitBinding } from './kit-binding.js';
 import { type SkillxTrustSet, type VerifiedRelease, verifyReleaseManifest } from './verify.js';
 
 export const LEASE_TYPE = 'agentsea-lease+jwt';
@@ -525,7 +525,7 @@ export class KitLeaseClient {
 
   /** The verified manifest of `identity` at `releaseDigest`, or null when it does not verify or match. */
   async manifest(lease: VerifiedLease, identity: string, releaseDigest: string): Promise<VerifiedRelease | null> {
-    if (!/^@agentsea\/[a-z0-9][a-z0-9._-]*$/.test(identity)) return null;
+    if (!KIT_IDENTITY_PATTERN.test(identity)) return null;
     const response = await this.skillxGet(
       lease,
       `/api/v1/releases/${releaseDigest}/manifest?package=${encodeURIComponent(identity)}`,

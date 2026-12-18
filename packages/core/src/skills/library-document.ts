@@ -1,13 +1,13 @@
-import { splitIdentity } from '../skillx/identity.js';
+import { FOUNDATION_PUBLISHER, RESERVED_PUBLISHER, splitIdentity } from '../skillx/identity.js';
 import type { VerifiedRelease } from '../skillx/verify.js';
 
 /** The legacy name prefix a release's SKILL.md may carry, or undefined when none is projected. */
 function legacyPrefix(release: VerifiedRelease): { publisher: string; slug: string; prefix: string } | undefined {
   const { publisher, slug } = splitIdentity(release.identity);
-  // `@agentsea/<slug>` public releases keep the `ak:<slug>` command name.
-  if (release.provider === 'skillx' && publisher === 'agentsea-io') return { publisher, slug, prefix: 'ak:' };
-  // `@agentsea/<slug>` kit releases come from `kits/<kit>/skills/ak-<slug>`, named `ak-<slug>`.
-  if (release.provider === 'kit' && publisher === 'agentsea') return { publisher, slug, prefix: 'ak-' };
+  // `@bestagentkits/<slug>` public releases keep the `ak:<slug>` command name.
+  if (release.provider === 'skillx' && publisher === FOUNDATION_PUBLISHER) return { publisher, slug, prefix: 'ak:' };
+  // `@agentkit/<slug>` kit releases come from `kits/<kit>/skills/ak-<slug>`, named `ak-<slug>`.
+  if (release.provider === 'kit' && publisher === RESERVED_PUBLISHER) return { publisher, slug, prefix: 'ak-' };
   return undefined;
 }
 

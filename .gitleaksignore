@@ -30,3 +30,10 @@ e844bce33b60a4beb111018243b83da6b723a4ff:docs/conformance/subscriptions/v1/snaps
 # Synthetic canary credentials in the cURL import fixture on an open branch (API over MCP), never credentials.
 99997ceb31566ac6b357a354ba845da7f14cb495:packages/core/test/apivault/fixtures/requests.curl:curl-auth-header:2
 99997ceb31566ac6b357a354ba845da7f14cb495:packages/core/test/apivault/fixtures/requests.curl:curl-auth-user:2
+# The RFC 4122 example UUID in an invalid subscriptions/v1 fixture (an account key that must be refused), never a credential.
+753ad7237513e57ad124ae9d353c511c12e44d9d:docs/conformance/subscriptions/v1/snapshots.json:generic-api-key:2017
+# Synthetic audit-redaction input keyMaterial "0123456789abcdef" in a since-removed W09 test, never a credential.
+38be248921d7c9dfdff65b629a4c0a0079776ff8:packages/core/test/w09-audit.test.ts:generic-api-key:64
+# Synthetic keyring material built from Buffer.alloc(32, 0x42) / Buffer.alloc(32, 0xab) in a since-removed W01 test, never a credential.
+1a749c5c452dcc86b236006ed13f8dcf2daee7ae:packages/core/test/w01-config.test.ts:generic-api-key:21
+1a749c5c452dcc86b236006ed13f8dcf2daee7ae:packages/core/test/w01-config.test.ts:generic-api-key:228

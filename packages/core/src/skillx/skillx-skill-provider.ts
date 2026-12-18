@@ -83,7 +83,8 @@ export interface ReleaseSkill {
 }
 
 /**
- * Turn one verified release into a skill entry served at `skill://<publisher>/<slug>/...`. Only
+ * Turn one verified release into a skill entry served at `skill://<space>/...`, by default
+ * `skill://<publisher>/<slug>/...`. Only
  * readable files are listed (never declared scripts or executables); SKILL.md is read through
  * `readSkillMd` (checked against the manifest by the caller) and validated by the Skills extension,
  * while every other file keeps the signed manifest's digest and size and is fetched on read only.
@@ -91,6 +92,7 @@ export interface ReleaseSkill {
 export async function buildReleaseSkill(
   release: VerifiedRelease,
   readFile: (file: TreeFile) => Promise<Uint8Array>,
+  space?: string,
 ): Promise<ReleaseSkill> {
   const readable = release.files.filter((f) => isReadable(release, f));
   const skillMd = readable.find((f) => f.path === 'SKILL.md');
@@ -105,7 +107,7 @@ export async function buildReleaseSkill(
   // and size are replaced below by the signed manifest values, so their bytes are fetched on read only.
   const inputs: Record<string, Uint8Array> = {};
   for (const f of readable) inputs[f.path] = f === skillMd ? skillBytes : new Uint8Array(0);
-  const entry = await skillEntry(`${publisher}/${slug}`, inputs).catch((error: unknown) => {
+  const entry = await skillEntry(space ?? `${publisher}/${slug}`, inputs).catch((error: unknown) => {
     if (error instanceof Error && error.name === 'SkillCatalogError')
       throw new SkillxError('source.unsupported', 'The skill document does not meet MCP requirements');
     throw error;

@@ -280,15 +280,18 @@ describe('OpenAPI contract', () => {
         // The diagnostics routes have their own read-only gate and change nothing; exporting and
         // sharing them is a management change that needs both scopes.
         // The tenant and operator views each have their own scope, never observability:read.
-        const required = tags.includes('observability')
-          ? ['observability:read']
-          : tags.includes('tenant-diagnostics')
-            ? ['observability:tenant']
-            : tags.includes('operator-diagnostics')
-              ? ['observability:operator']
-              : tags.includes('diagnostics-sharing')
-                ? ['mcp:manage', 'observability:read']
-                : ['mcp:manage'];
+        // Shield status is instance-wide: an operator view that lives under the agentsea tag.
+        const required = path.endsWith('/agentsea/shield')
+          ? ['observability:operator']
+          : tags.includes('observability')
+            ? ['observability:read']
+            : tags.includes('tenant-diagnostics')
+              ? ['observability:tenant']
+              : tags.includes('operator-diagnostics')
+                ? ['observability:operator']
+                : tags.includes('diagnostics-sharing')
+                  ? ['mcp:manage', 'observability:read']
+                  : ['mcp:manage'];
         expect(op.security, `${method} ${path}`).toEqual([{ bearerAuth: required }]);
         expect(op['x-required-scopes'], `${method} ${path}`).toEqual(required);
         const shared = doc.components.responses as Record<string, { 'x-error-codes'?: string[] }>;

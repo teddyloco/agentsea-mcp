@@ -3,7 +3,7 @@ import { readBoundedText } from '../net/bounded-body.js';
 import { libraryDocument } from '../skills/library-document.js';
 import { SKILLX_DEFAULT_BASE_URL, SkillxClient } from '../skillx/client.js';
 import { SkillxError } from '../skillx/errors.js';
-import { checkPublisher } from '../skillx/identity.js';
+import { checkPublisher, FOUNDATION_PUBLISHER } from '../skillx/identity.js';
 import { pickLatestStable } from '../skillx/release-selection.js';
 import { isValidVersion } from '../skillx/schema-fields.js';
 import type { SkillxSearchHit } from '../skillx/search.js';
@@ -178,7 +178,7 @@ export async function readCatalog(
       !cursor &&
       client.host === new URL(SKILLX_DEFAULT_BASE_URL).host &&
       (!q || ['plan', 'planning', 'agentsea-io', 'agentsea', 'agentsea-io plan'].includes(q))
-        ? { starter: { identity: '@agentsea/plan', version: '0.1.0' } }
+        ? { starter: { identity: `@${FOUNDATION_PUBLISHER}/plan`, version: '0.1.0' } }
         : {};
     let browseUnavailable = false;
     if (!q) {

@@ -25,6 +25,26 @@ the instance then serves the proof itself, and a reverse proxy in front of it mu
 `/.well-known/agentsea-mcp-gateway`. Keep the token configured while the registration should last
 ([auth contract](auth-contract.md#self-hosted-registration-proof)).
 
+A single-owner instance can skip OAuth and use static bearer tokens: set `PERSONAL_INVOKE_TOKEN`
+(or its alias `PERSONAL_ACCESS_TOKEN`) for agents and `PERSONAL_ADMIN_TOKEN` for management, each
+random and at least 32 bytes (`openssl rand -hex 32`; repeated or low-entropy values stop startup),
+and leave `OAUTH_ISSUER` unset. That PAT-only mode refuses `CONSOLE_ENABLED`, `KIT_SKILLS_ENABLED`
+and `EMA_ENABLED`. Rotate a token by setting a new value and restarting: the old one stops working
+immediately. For the AgentSea module (`AGENTSEA_MODULE_ENABLED=true`) add `AGENTSEA_LEASE_HMAC_KEY`
+(32+ bytes; `hex:` or `base64:` prefix to decode, else UTF-8), optionally `AGS_SHIELD_URL`, and, to
+read the instance-wide Shield status, `OBSERVABILITY_ENABLED=true` with
+`OBSERVABILITY_OPERATOR_SUBJECTS` naming the owner subject (`GATEWAY_OWNER_SUBJECT`, or
+`agentsea:personal`). `GET /llms.txt` is always public and lists the endpoint, auth methods, tool
+names and client snippets, never a secret. Details:
+[auth contract](auth-contract.md#personal-bearer-tokens-pat-only).
+
+> **Upgrade note: `AGENTSEA_LEASE_HMAC_KEY` encoding.** The key is no longer sniffed: only a
+> `hex:` or `base64:` prefix decodes it, and any other value is used as its UTF-8 bytes. If your key
+> is an unprefixed hex or base64 string (for example from `openssl rand -hex 32` or
+> `openssl rand -base64 32`), set it as `hex:<value>` or `base64:<value>` before upgrading, so the
+> gateway keeps signing with the same key bytes. Without the prefix the key bytes change, and every
+> skill lease issued before the upgrade stops verifying (agents must request a new lease).
+
 A personal instance should set `GATEWAY_OWNER_SUBJECT` to its owner's AgentSea user id, and keep
 `AUTH_MODE=required`. Without it, the instance accepts any valid token the authorization server
 issues for its audience, so whoever later controls that audience registration could have tokens
@@ -90,3 +110,20 @@ otherwise startup fails with `DATA_ENCRYPTION_KEYS_FILE could not be read (EACCE
 put a TLS reverse proxy in front, set `MCP_RESOURCE_URL` to the public `https` URL it serves (the
 OAuth audience) and keep the proxy's `Host` header. Back up the volume together with
 `DATA_ENCRYPTION_KEYS`: sealed upstream credentials cannot be read without the keyring.
+
+## Federation proof on a throwaway staging instance
+
+`scripts/stage-federation.sh` shows, without touching a running gateway, that federated tools stay
+quarantined until a person approves them. It starts the built Node gateway on `127.0.0.1:8797`
+(`pnpm --filter @agentsea-mcp/node build` first) with a fresh database, random personal tokens,
+`UPSTREAM_REQUIRE_TOOL_APPROVAL=true` and `UPSTREAM_ALLOW_PRIVATE_NETWORKS=true` (allowed because
+`MCP_RESOURCE_URL` is loopback), registers two read-only MCP servers as upstreams, and then checks
+through `/mcp` that discovered tools are held, that the invoke token cannot approve, that an approved
+read-only tool runs through `mcp_call_tool` and that a tool nobody approved is refused. It stops the
+instance and deletes the database when it ends.
+
+The upstream URLs and tokens are yours to supply: set `BRAIN_URL` and `AMON_URL`, and either
+`BRAIN_TOKEN` and `AMON_TOKEN` or the `BRAIN_ENV_FILE` and `AMON_ENV_FILE` paths (with
+`BRAIN_ENV_KEY` and `AMON_ENV_KEY` naming the variable inside each file). Nothing is written to the
+repository and no token is printed. The probe and refused tool names are set in the script; edit them
+for other upstreams.

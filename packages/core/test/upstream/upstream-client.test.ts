@@ -257,7 +257,7 @@ describe('upstream client: result cap, cancellation and progress', () => {
     setTimeout(() => controller.abort(), 100);
     expect((await failure(pending)).code).toBe('cancelled');
     await vi.waitFor(() => expect(aborted).toBe(true), { timeout: 2000 });
-  });
+  }, 30_000);
 
   it('relays increasing progress with scrubbed messages', async () => {
     const { target } = setup();

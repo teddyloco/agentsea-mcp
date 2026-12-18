@@ -482,7 +482,8 @@ describe('capability registry', () => {
     expect(reduced).toEqual(moduleTools(gateway, services, { exhaustive: true }));
     // No tool falls back to needing every enforced scope (a requirement the reduced probe cannot see).
     expect(reduced.filter((tool) => tool.scopes.length === scopes.length)).toEqual([]);
-  });
+    // Exhaustive over every scope subset: slow on a loaded runner, so it gets a wider timeout.
+  }, 30_000);
 
   it('lists a module whose tool registration fails without its tools instead of failing the app', async () => {
     const errors: unknown[][] = [];

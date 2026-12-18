@@ -435,8 +435,8 @@ describe('kit skills, failure handling', () => {
 });
 
 describe('libraryDocument', () => {
-  it('projects an @agentsea kit skill named ak-<slug> to the served <slug>', () => {
-    const release = { identity: '@agentsea/review', provider: 'kit' } as VerifiedRelease;
+  it('projects an @agentkit kit skill named ak-<slug> to the served <slug>', () => {
+    const release = { identity: '@agentkit/review', provider: 'kit' } as VerifiedRelease;
     const out = libraryDocument(release, new TextEncoder().encode('---\nname: ak-review\ndescription: d\n---\n'));
     expect(new TextDecoder().decode(out)).toBe('---\nname: review\ndescription: d\n---\n');
     const other = libraryDocument(release, new TextEncoder().encode('---\nname: ak-other\n---\n'));

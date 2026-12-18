@@ -237,10 +237,16 @@ describe('audit text scrubbing cost', () => {
     expect(value.length).toBeGreaterThanOrEqual(4096);
     scrubAuditText(value);
     const runs = 20;
-    const started = performance.now();
-    for (let run = 0; run < runs; run++) scrubAuditText(value);
-    // Linear scrubbing takes well under 0.1 ms here; the quadratic patterns took 4 to 8 ms.
-    expect((performance.now() - started) / runs).toBeLessThan(1.5);
+    // The fastest of a few batches: load on a shared runner only ever adds time to a batch.
+    let fastest = Number.POSITIVE_INFINITY;
+    for (let batch = 0; batch < 5; batch++) {
+      const started = performance.now();
+      for (let run = 0; run < runs; run++) scrubAuditText(value);
+      fastest = Math.min(fastest, (performance.now() - started) / runs);
+    }
+    // Linear scrubbing takes well under 0.1 ms here; the quadratic patterns took 4 to 8 ms, so a
+    // 3 ms bound leaves room for a loaded runner and still fails a quadratic pattern.
+    expect(fastest).toBeLessThan(3);
   });
 
   it('still redacts what the bounded patterns cover', () => {
