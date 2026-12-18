@@ -110,3 +110,20 @@ otherwise startup fails with `DATA_ENCRYPTION_KEYS_FILE could not be read (EACCE
 put a TLS reverse proxy in front, set `MCP_RESOURCE_URL` to the public `https` URL it serves (the
 OAuth audience) and keep the proxy's `Host` header. Back up the volume together with
 `DATA_ENCRYPTION_KEYS`: sealed upstream credentials cannot be read without the keyring.
+
+## Federation proof on a throwaway staging instance
+
+`scripts/stage-federation.sh` shows, without touching a running gateway, that federated tools stay
+quarantined until a person approves them. It starts the built Node gateway on `127.0.0.1:8797`
+(`pnpm --filter @agentsea-mcp/node build` first) with a fresh database, random personal tokens,
+`UPSTREAM_REQUIRE_TOOL_APPROVAL=true` and `UPSTREAM_ALLOW_PRIVATE_NETWORKS=true` (allowed because
+`MCP_RESOURCE_URL` is loopback), registers two read-only MCP servers as upstreams, and then checks
+through `/mcp` that discovered tools are held, that the invoke token cannot approve, that an approved
+read-only tool runs through `mcp_call_tool` and that a tool nobody approved is refused. It stops the
+instance and deletes the database when it ends.
+
+The upstream URLs and tokens are yours to supply: set `BRAIN_URL` and `AMON_URL`, and either
+`BRAIN_TOKEN` and `AMON_TOKEN` or the `BRAIN_ENV_FILE` and `AMON_ENV_FILE` paths (with
+`BRAIN_ENV_KEY` and `AMON_ENV_KEY` naming the variable inside each file). Nothing is written to the
+repository and no token is printed. The probe and refused tool names are set in the script; edit them
+for other upstreams.
