@@ -43,7 +43,8 @@ describe("Conformance: Full End-to-End Composed Gateway (W01..W10)", () => {
     const config = createConfig({
       AUTH_MODE: "personal",
       HOST: "127.0.0.1",
-      PORT: "0",
+      PORT: "8787",
+      ALLOWED_HOSTS: "127.0.0.1,localhost",
       PUBLIC_BASE_URL: "http://127.0.0.1:8787",
       PERSONAL_ACCESS_TOKEN: PERSONAL_TOKEN,
       DATABASE_PATH: join(dir, "gateway.db"),

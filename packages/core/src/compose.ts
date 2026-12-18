@@ -241,9 +241,10 @@ export function createGateway(options: GatewayOptions): GatewayInstance {
   const deps: Deps = { db, clock, id };
 
   // 1. Schema migration + baseline tenant + built-in AgentSea skills
-  const migrator = createSchemaMigrator(db, {
+  const migrator = createSchemaMigrator({
+    db,
     clock,
-    defaultOwnerTenantId: "personal",
+    ensurePersonalTenant: true,
   });
   migrator.migrate();
   ensureTenant(db, "personal", "free", clock.now());
@@ -266,8 +267,9 @@ export function createGateway(options: GatewayOptions): GatewayInstance {
   const selfHosts: string[] = [];
   try {
     selfHosts.push(new URL(config.publicBaseUrl).hostname);
-  } catch {
-    // ignore malformed URL; validated in config
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`[agentsea-mcp-gateway] invalid publicBaseUrl ignored for selfHosts: ${msg}\n`);
   }
   const ssrf = createSsrfGuard({
     allowLoopbackUpstream: config.allowLoopbackUpstream,
@@ -331,15 +333,16 @@ export function createGateway(options: GatewayOptions): GatewayInstance {
         ensureTenant(db, evt.tenantId, "free", clock.now());
         audit.append({
           tenantId: evt.tenantId,
-          subject: evt.subject,
+          subject: config.gatewayOwnerSubject,
           action: evt.action,
           resource: evt.resource,
           outcome: evt.outcome,
           traceId: id(),
           detail: evt.detail,
         });
-      } catch {
-        // non-fatal audit hook
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        process.stderr.write(`[agentsea-mcp-gateway] non-fatal federation audit write error: ${msg}\n`);
       }
     },
   });
@@ -485,12 +488,15 @@ export function createGateway(options: GatewayOptions): GatewayInstance {
   // 8. Durable Jobs, Outbox Webhooks & FS Artifacts
   const jobs = createJobQueue(deps);
   const jobRunner = createJobRunner({ ...deps, queue: jobs });
-  jobRunner.register(MCP_REFRESH_CATALOG_KIND, async (job) => {
-    const connectionId = asString(job.payload.connectionId, "connectionId");
-    const report = await federation.syncConnection(job.tenantId, connectionId);
+  jobRunner.register(MCP_REFRESH_CATALOG_KIND, async (payload, jobCtx) => {
+    const connectionId = asString(payload.connectionId, "connectionId");
+    const tenantId = jobCtx.job.tenantId;
+    const report = await federation.syncConnection(tenantId, connectionId, {
+      signal: jobCtx.signal,
+    });
     if (report.quarantined > 0) {
       attention.raise({
-        tenantId: job.tenantId,
+        tenantId,
         category: "tool_quarantine",
         severity: "warning",
         title: `Quarantined ${report.quarantined} tool(s) on connection ${connectionId}`,
@@ -517,7 +523,7 @@ export function createGateway(options: GatewayOptions): GatewayInstance {
     getSecret: async (tenantId, secretId) => vaultRepo.getSecret(tenantId, secretId),
   });
 
-  const fsStore = createFilesystemStore({ rootDir: config.artifactsDir });
+  const fsStore = createFilesystemStore({ artifactsDir: config.artifactsDir });
   const artifacts = createArtifactGateway({
     ...deps,
     store: fsStore,
@@ -615,8 +621,9 @@ export function createGateway(options: GatewayOptions): GatewayInstance {
               traceId: ctx.traceId,
               detail: { latencyMs },
             });
-          } catch {
-            // non-fatal metrics/audit
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            process.stderr.write(`[agentsea-mcp-gateway] non-fatal telemetry record error: ${msg}\n`);
           }
         }
       },
@@ -645,7 +652,7 @@ export function createGateway(options: GatewayOptions): GatewayInstance {
       return principal;
     },
     enforceWriteGuard: (principal, method, path) => {
-      writeGuard.enforce({ principal, method, path });
+      writeGuard.check({ principal, method, path });
     },
     getCapabilities: () => ({
       service: "@agentsea/mcp-gateway",
@@ -836,7 +843,15 @@ export function createGateway(options: GatewayOptions): GatewayInstance {
           enabled: typeof input.enabled === "boolean" ? input.enabled : true,
         });
       },
-      delete: (ctx, ruleId) => policy.deleteRule(ctx.principal.tenantId, ruleId),
+      delete: (ctx, ruleId) => {
+        try {
+          policy.deleteRule(ctx.principal.tenantId, ruleId);
+          return true;
+        } catch (err) {
+          if (err instanceof GatewayError && err.code === "not_found") return false;
+          throw err;
+        }
+      },
       evaluate: (ctx, input) =>
         policy.evaluate({
           tenantId: ctx.principal.tenantId,

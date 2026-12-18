@@ -216,7 +216,7 @@ export async function startNodeRuntime(
         PORT: String(port),
         PUBLIC_BASE_URL: publicBaseUrl,
       },
-      { allowDevTestVaultFallback: allowDevVaultFallback }
+      { allowDevKeyringFallback: allowDevVaultFallback }
     );
     gateway = createGateway({
       config,

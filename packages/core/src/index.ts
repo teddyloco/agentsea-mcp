@@ -69,7 +69,27 @@ export * from "./governance/index.js";
 export * from "./discovery/index.js";
 export * from "./shield/index.js";
 export * from "./jobs/index.js";
-export * from "./events/index.js";
+export * from "./events/outbox.js";
+export {
+  DEFAULT_WEBHOOK_TIMEOUT_MS,
+  DEFAULT_WEBHOOK_TOLERANCE_SECONDS,
+  WEBHOOK_VERIFY_EVENT_TYPE,
+  createWebhookSender,
+  maskWebhookUrl,
+  signStandardWebhook,
+  verifyStandardWebhook,
+  type SafeFetch as WebhookSafeFetch,
+  type StandardWebhookHeaders,
+  type VerifyStandardWebhookInput,
+  type WebhookChallengeResult,
+  type WebhookSendInput,
+  type WebhookSendResult,
+  type WebhookSender,
+  type WebhookSenderPorts,
+  type WebhookVerificationFailureReason,
+  type WebhookVerificationResult,
+  type WebhookVerifyEndpointInput,
+} from "./events/webhook.js";
 export * from "./artifacts/index.js";
 export * from "./observability/index.js";
 export {

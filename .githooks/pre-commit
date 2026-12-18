@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Lightweight fail-closed pre-commit guard (no heavy builds on dev laptops):
+# 1. Block committing .env or credential files
+staged=$(git diff --cached --name-only)
+if printf '%s\n' "$staged" | grep -qE '(^|/)\.env($|\.)|\.pem$|\.key$|credentials\.json$'; then
+  echo "ERROR: Refusing to commit secret/env file" >&2
+  exit 1
+fi
+
+# 2. Block third-party brand residue in src/
+if printf '%s\n' "$staged" | grep -qE '^(packages|apps)/.*/src/'; then
+  if git diff --cached -- packages/*/src apps/*/src | grep -qE '^\+.*(agentkit|--ak-|bestagentkits|skillx\.sh|ak:plan)'; then
+    echo "ERROR: Third-party brand residue detected in staged src/" >&2
+    exit 1
+  fi
+fi
+
+exit 0
