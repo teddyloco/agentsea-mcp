@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="vi" data-as-ds="1.0.0">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgentSea MCP Console Prototype (mcp.agentsea.space)</title>
+  <style>
+    :root { --ags-bg: #0b1220; --ags-surface: #111a2e; --ags-text: #e6edf7; --ags-accent: #14b8a6; --ags-border: #22304d; }
+    body { margin: 0; font-family: system-ui, sans-serif; background: var(--ags-bg); color: var(--ags-text); }
+    header, main { padding: 16px; }
+    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--ags-border); }
+    .state-bar { display: flex; gap: 8px; padding: 8px 16px; background: var(--ags-surface); }
+    .grid { display: grid; gap: 16px; grid-template-columns: 220px 1fr; }
+    @media (max-width: 767px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: var(--ags-surface); border: 1px solid var(--ags-border); border-radius: 8px; padding: 12px; }
+  </style>
+</head>
+<body>
+  <div class="state-bar" role="toolbar" aria-label="UI State Switcher">
+    <button data-state="loading">Loading</button>
+    <button data-state="empty">Empty</button>
+    <button data-state="error">Error</button>
+    <button data-state="populated">Populated</button>
+  </div>
+  <header>
+    <div data-testid="ags-brand-mark"><strong>AS</strong> AgentSea MCP Console</div>
+    <span data-testid="ags-plan-badge">Personal / Hosted</span>
+    <button data-testid="ags-theme-toggle">VI / Theme</button>
+  </header>
+  <main class="grid">
+    <nav data-testid="ags-nav-sidebar" class="card">
+      <ul><li>Overview</li><li>Connections</li><li>Skills &amp; Kits</li><li>Approvals</li><li>Audit &amp; Traces</li></ul>
+    </nav>
+    <section>
+      <div data-testid="ags-overview-cards" class="card">Health: OK | Connections: 0 | Shield Quota: Ready</div>
+      <form class="card">
+        <input data-testid="ags-conn-url-input" type="url" placeholder="https://upstream.example/mcp">
+        <button data-testid="ags-conn-submit" type="submit">Thêm kết nối</button>
+      </form>
+      <div data-testid="ags-approvals-table" class="card">
+        <p>Quarantined Tools &amp; Pending Approvals</p>
+        <button data-testid="ags-approve-btn" type="button">Duyệt vân tay</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
