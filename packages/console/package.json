@@ -1,0 +1,14 @@
+{
+  "name": "@agentsea/mcp-console",
+  "version": "1.0.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "main": "./dist/manifest.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "preact": "^10.26.0"
+  }
+}

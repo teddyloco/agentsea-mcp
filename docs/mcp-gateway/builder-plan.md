@@ -13,7 +13,7 @@ Skills: ags-plan, ags-advise, ags-fable-thinking, ags-vibe, ags-context-engineer
 ## Phase 2 — Frontend UX/UI
 
 Agents: ui-ux-designer
-Skills: ags-frontend-design, ags-ui-ux-pro-max, ags-ui-styling, ags-frontend-development, ags-page-builder, ags-preview
+Skills: ags-frontend-design, ags-ui-ux-pro-max, ags-ui-styling, ags-frontend-development, ags-page-builder, ags-react-best-practices, ags-tanstack, ags-preview
 
 - [ ] Build screen main (docs/mcp-gateway/ascii-screen/main.md) with Loading/Empty/Error/Populated states; data-testid: ags-approvals-table, ags-approve-btn, ags-brand-mark, ags-conn-submit, ags-conn-url-input, ags-nav-sidebar, ags-overview-cards, ags-plan-badge, ags-theme-toggle
 
@@ -51,9 +51,15 @@ Skills: ags-dod, ags-verify, ags-ship
 
 ## Generated from
 
+- docs/mcp-gateway/LAYERS.md
+- docs/mcp-gateway/PLAN-10-WORKERS.md
+- docs/mcp-gateway/TECH-SPEC.md
 - docs/mcp-gateway/api/api-map.md
+- docs/mcp-gateway/armor/armor-audit.json
+- docs/mcp-gateway/armor/armor-audit.md
 - docs/mcp-gateway/ascii-screen/_index.md
 - docs/mcp-gateway/ascii-screen/main.md
+- docs/mcp-gateway/diagrams/data-model.md
 - docs/mcp-gateway/html-design/prototype.html
 - docs/mcp-gateway/srs/spec.md
 - docs/mcp-gateway/srs/user-flow.md

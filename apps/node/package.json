@@ -1,0 +1,16 @@
+{
+  "name": "@agentsea/mcp-gateway-node",
+  "version": "1.0.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@agentsea/mcp-gateway": "workspace:*",
+    "@hono/node-server": "^1.13.8"
+  }
+}

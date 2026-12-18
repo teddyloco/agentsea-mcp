@@ -1,0 +1,26 @@
+{
+  "name": "@agentsea/mcp-gateway-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "AgentSea MCP Gateway — Dual-Mode Open-Core MCP Tool & Skill Gateway (https://mcp.agentsea.space)",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run packages/core/test/",
+    "test:conformance": "vitest run test/conformance/",
+    "test:mutants": "vitest run test/conformance/mutants.test.ts",
+    "test:all": "vitest run",
+    "start": "pnpm --filter @agentsea/mcp-gateway-node start"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.1.0"
+  }
+}

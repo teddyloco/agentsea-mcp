@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+data/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+!.env.example
+.DS_Store
+*.log
+docs/astra.stderr.log
+docs/prompt-astra-spec.md

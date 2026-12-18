@@ -35,6 +35,8 @@
         "ags-ui-styling",
         "ags-frontend-development",
         "ags-page-builder",
+        "ags-react-best-practices",
+        "ags-tanstack",
         "ags-preview"
       ],
       "tasks": [
@@ -112,19 +114,31 @@
     }
   ],
   "generated_from": [
+    "docs/mcp-gateway/LAYERS.md",
+    "docs/mcp-gateway/PLAN-10-WORKERS.md",
+    "docs/mcp-gateway/TECH-SPEC.md",
     "docs/mcp-gateway/api/api-map.md",
+    "docs/mcp-gateway/armor/armor-audit.json",
+    "docs/mcp-gateway/armor/armor-audit.md",
     "docs/mcp-gateway/ascii-screen/_index.md",
     "docs/mcp-gateway/ascii-screen/main.md",
+    "docs/mcp-gateway/diagrams/data-model.md",
     "docs/mcp-gateway/html-design/prototype.html",
     "docs/mcp-gateway/srs/spec.md",
     "docs/mcp-gateway/srs/user-flow.md",
     "docs/mcp-gateway/userstories/us-001.md"
   ],
   "sha256": {
+    "docs/mcp-gateway/LAYERS.md": "sha256:8d9c94914211f0105eed7fd0b4520040d2a46833fd2b5255fd451c6b0e477541",
+    "docs/mcp-gateway/PLAN-10-WORKERS.md": "sha256:b7f7f50a5a9fab5e5a31db1e4a5c4984c7fc271610bd46169c9bb27b4e73bcf2",
+    "docs/mcp-gateway/TECH-SPEC.md": "sha256:588ad45e1937a1366d2ecf7c1130a9afb39b1b8b102f2ab3c9bd400829658df3",
+    "docs/mcp-gateway/diagrams/data-model.md": "sha256:ca1d90a33517048310f7839638d5b4fe2ccfeab9a348118fd58bada7426ed29c",
     "docs/mcp-gateway/srs/spec.md": "sha256:e972ef7fef42c7098d7719dfe64d5f170825c2e2545ca2dccd5783efc40f1052",
     "docs/mcp-gateway/srs/user-flow.md": "sha256:fe1ba79796623053f9c4d3ab8538c2d19c0113ba532f39a20522a05de4a053b2",
     "docs/mcp-gateway/ascii-screen/_index.md": "sha256:b45510f1de4f7ee97e71e353255a0670974bd1dda59c2ccf0dc2a8be474db7ad",
     "docs/mcp-gateway/ascii-screen/main.md": "sha256:3855b3fb83c1bc51577e3d1adf8846b48396dea57743930ea2b757f94ac0c517",
+    "docs/mcp-gateway/armor/armor-audit.json": "sha256:0e9cb2dce85287296131876b8e23abaf598972c648b7c7da54f258b23a9d31d4",
+    "docs/mcp-gateway/armor/armor-audit.md": "sha256:8295c6da78b2cc15dcefd60636c7c657bdc0283ca853f2a7badc4f9db8c4d21a",
     "docs/mcp-gateway/api/api-map.md": "sha256:49a8d34c15c80215ddf4524362a05014b79c1346f93a450047cee28046a56aae",
     "docs/mcp-gateway/html-design/prototype.html": "sha256:ad1fd602b43a58afc60e551f98b99085c7d46f8eff5bdf3651b50e0a5ee4bd2e",
     "docs/mcp-gateway/userstories/us-001.md": "sha256:4075106ab7c56520ed34a40100cc47996bf73e00a04c9be589b125b2204bdebd"
