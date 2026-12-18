@@ -8,8 +8,8 @@ nhất có kiểm soát chính sách, đăng nhập bằng AgentSea OAuth. Giấ
 
 > Build once. Manage centrally. Deploy anywhere. Use with any compatible agent.
 
-| Endpoint                                | Môi trường                        |
-| --------------------------------------- | --------------------------------- |
+| Endpoint                                 | Môi trường                        |
+| ---------------------------------------- | --------------------------------- |
 | `https://mcp.agentsea.space/mcp`         | Production                        |
 | `https://staging.mcp.agentsea.space/mcp` | Staging (bản beta build từ `dev`) |
 

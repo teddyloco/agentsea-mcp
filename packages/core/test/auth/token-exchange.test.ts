@@ -5,14 +5,8 @@ import {
   TokenExchangeError,
 } from '../../src/auth/token-exchange.js';
 import type { Principal } from '../../src/auth/verifier.js';
-import {
-  AUDIENCE,
-  CLIENT_ID,
-  CLIENT_SECRET,
-  createFakeTokenExchange,
-  TOKEN_ENDPOINT,
-} from './fake-token-exchange.js';
 import { ISSUER } from '../helpers.js';
+import { AUDIENCE, CLIENT_ID, CLIENT_SECRET, createFakeTokenExchange, TOKEN_ENDPOINT } from './fake-token-exchange.js';
 
 const READ = 'account:read';
 const WRITE = 'account:teams:manage';

@@ -8,8 +8,8 @@ OAuth sign-in. Apache-2.0.
 
 > Build once. Manage centrally. Deploy anywhere. Use with any compatible agent.
 
-| Endpoint                                | Environment                      |
-| --------------------------------------- | -------------------------------- |
+| Endpoint                                 | Environment                      |
+| ---------------------------------------- | -------------------------------- |
 | `https://mcp.agentsea.space/mcp`         | Production                       |
 | `https://staging.mcp.agentsea.space/mcp` | Staging (beta builds from `dev`) |
 

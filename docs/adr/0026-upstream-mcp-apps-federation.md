@@ -326,7 +326,7 @@ rest, both on #84):
 | --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1   | Option C: go, to qualified hosts only, behind the rollout flag. Option D: no-go for now; app-only tools stay hidden and refused.                                                                            |
 | 2   | Yes, as its own change first. Shipped in #96.                                                                                                                                                               |
-| 3   | Yes: the vendor extension `io.agentsea/apps-federation`, not a key inside the standard extension's settings.                                                                                              |
+| 3   | Yes: the vendor extension `io.agentsea/apps-federation`, not a key inside the standard extension's settings.                                                                                                |
 | 4   | Only the AgentSea host after joint qualification, enforced by an allowlist of OAuth client ids in configuration, empty by default. A public qualification suite is a later step.                            |
 | 5   | Upstream `permissions` and `domain` are always dropped in this version.                                                                                                                                     |
 | 6   | Acceptable; announce it in the release notes and the console.                                                                                                                                               |

@@ -281,12 +281,14 @@ export const ShieldQuotaStatus = z.union([
       disabled: count,
       local: count,
     }),
-    reservations: z.object({
-      total: count,
-      activeCount: count,
-      reservedAccountCount: count,
-      floorEngaged: z.boolean(),
-    }).nullable(),
+    reservations: z
+      .object({
+        total: count,
+        activeCount: count,
+        reservedAccountCount: count,
+        floorEngaged: z.boolean(),
+      })
+      .nullable(),
     metrics: z.object({ inflight: count, waiting: count }).nullable(),
   }),
 ]);
@@ -533,10 +535,7 @@ export const ConnectionEnvelope = z.object({ connection: ConnectionView });
 export const HealthEnvelope = z.object({ health: ConnectionHealth });
 export const OperationFailure = z.object({ code: z.string(), message: z.string() });
 const connectionWarnings = () =>
-  z
-    .array(z.string())
-    .optional()
-    .describe('Non-blocking notes on the connection, present only when applicable');
+  z.array(z.string()).optional().describe('Non-blocking notes on the connection, present only when applicable');
 export const ConnectionSetupResult = z
   .object({
     connection: ConnectionView,
