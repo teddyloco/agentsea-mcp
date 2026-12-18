@@ -215,7 +215,9 @@ export function createQuarantine(deps: Deps & QuarantinePorts): QuarantineServic
     const now = clock.now();
     let transitionEvent: QuarantineTransitionEvent | null = null;
 
-    const updated = db.transaction(() => {
+    let driftError: GatewayError | null = null;
+
+    const updated = db.transaction((): CatalogTool | null => {
       const row = fetchToolRow(tenantId, toolId);
       if (!row) {
         throw new GatewayError("NOT_FOUND", `Catalog tool '${toolId}' not found`);
@@ -230,7 +232,17 @@ export function createQuarantine(deps: Deps & QuarantinePorts): QuarantineServic
            WHERE tenant_id = ? AND id = ?`,
           [integrity.computedDigest, now, tenantId, toolId]
         );
-        throw new GatewayError(
+        transitionEvent = {
+          tenantId,
+          toolId: tool.id,
+          connectionId: tool.connectionId,
+          toolName: tool.name,
+          previousStatus: tool.status,
+          nextStatus: "quarantined",
+          digest: integrity.computedDigest,
+          at: now,
+        };
+        driftError = new GatewayError(
           "FINGERPRINT_MISMATCH",
           "Stored tool definition drifted from recorded digest; tool has been re-quarantined",
           {
@@ -243,6 +255,8 @@ export function createQuarantine(deps: Deps & QuarantinePorts): QuarantineServic
             },
           }
         );
+        // Commit the quarantine transition before throwing outside the transaction
+        return null;
       }
 
       if (!isValidSha256Hex(expectedDigest) || !digestsEqual(expectedDigest, tool.digest)) {
@@ -288,7 +302,18 @@ export function createQuarantine(deps: Deps & QuarantinePorts): QuarantineServic
     });
 
     if (transitionEvent && onTransition) {
-      onTransition(transitionEvent);
+      try {
+        onTransition(transitionEvent);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        process.stderr.write(`[agentsea-mcp-gateway] quarantine transition listener error: ${msg}\n`);
+      }
+    }
+    if (driftError) {
+      throw driftError;
+    }
+    if (!updated) {
+      throw new GatewayError("INTERNAL_ERROR", "Unexpected empty tool update result");
     }
     return updated;
   }

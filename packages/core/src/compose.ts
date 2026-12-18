@@ -6,10 +6,8 @@
 
 import { createHash } from "node:crypto";
 import {
-  DEFAULT_JOB_LEASE_MS,
   GatewayError,
   SUPPORTED_MCP_PROTOCOLS,
-  canonicalJson,
   createUuidV7,
   defaultClock,
   sha256Hex,
@@ -192,7 +190,16 @@ function paginateArray<T>(
   query: PaginationInput
 ): PageResult<T> {
   const limit = Math.min(200, Math.max(1, query.limit ?? 50));
-  const offset = query.cursor ? Math.max(0, Number.parseInt(query.cursor, 10) || 0) : 0;
+  let offset = 0;
+  if (query.cursor !== undefined && query.cursor !== "") {
+    if (!/^(0|[1-9]\d*)$/.test(query.cursor)) {
+      throw new GatewayError("BAD_REQUEST", "Invalid pagination cursor");
+    }
+    offset = Number.parseInt(query.cursor, 10);
+    if (!Number.isSafeInteger(offset) || offset < 0) {
+      throw new GatewayError("BAD_REQUEST", "Invalid pagination cursor");
+    }
+  }
   const slice = allItems.slice(offset, offset + limit);
   const nextCursor = offset + limit < allItems.length ? String(offset + limit) : undefined;
   return { items: slice, ...(nextCursor ? { nextCursor } : {}) };
@@ -246,9 +253,16 @@ export function createGateway(options: GatewayOptions): GatewayInstance {
     clock,
     ensurePersonalTenant: true,
   });
-  migrator.migrate();
-  ensureTenant(db, "personal", "free", clock.now());
-  seedBuiltins(db, "personal", clock.now());
+  try {
+    migrator.migrate();
+    ensureTenant(db, "personal", "free", clock.now());
+    seedBuiltins(db, "personal", clock.now());
+  } catch (err) {
+    if (ownsDb) {
+      db.close();
+    }
+    throw err;
+  }
 
   // 2. Auth & Security primitives
   const auth = createAuth({
@@ -1130,9 +1144,7 @@ export function createGateway(options: GatewayOptions): GatewayInstance {
     return jsonResponse(notFound.toEnvelope(traceId), notFound.httpStatus);
   };
 
-  // Expose job lease constant sanity reference
-  void DEFAULT_JOB_LEASE_MS;
-  void canonicalJson;
+  let closed = false;
 
   return {
     config,
@@ -1168,6 +1180,10 @@ export function createGateway(options: GatewayOptions): GatewayInstance {
       attention,
     },
     close() {
+      if (closed) {
+        return;
+      }
+      closed = true;
       if (ownsDb) {
         db.close();
       }

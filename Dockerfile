@@ -65,7 +65,7 @@ COPY --from=builder /app/packages/core/dist ./packages/core/dist
 COPY --from=builder /app/packages/console/dist ./packages/console/dist
 COPY --from=builder /app/apps/node/dist ./apps/node/dist
 
-RUN mkdir -p /app/data/artifacts && chown -R node:node /app
+RUN mkdir -p /app/data/artifacts && chown -R node:node /app/data
 
 USER node
 
