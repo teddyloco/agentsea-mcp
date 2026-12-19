@@ -11,7 +11,7 @@ import {
   type RerankSettings,
   sameDestination,
 } from '../../decisions/rerank-provider.js';
-import { assertPublicDestination } from '../../net/destination-policy.js';
+import { assertPublicDestination, publicOnly } from '../../net/destination-policy.js';
 import { SafeFetchError } from '../../net/errors.js';
 import type { ModuleServices } from '../module.js';
 import { managementAccess } from './capability-candidates.js';
@@ -194,10 +194,7 @@ async function resolveProviders(
   for (const [index, provider] of body.providers.entries()) {
     if (provider.provider !== 'openai_compatible') continue;
     try {
-      await assertPublicDestination(chatCompletionsUrl(provider), {
-        ...gateway.destinationPolicy,
-        allowPrivateNetworks: false,
-      });
+      await assertPublicDestination(chatCompletionsUrl(provider), publicOnly(gateway.destinationPolicy));
     } catch (error) {
       if (!(error instanceof SafeFetchError)) throw error;
       return { status: 400, error: error.code, message: `providers.${index}.baseUrl: ${error.message}` };

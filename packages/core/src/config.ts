@@ -7,6 +7,7 @@ import {
   MIN_AUDIT_RETENTION_DAYS,
 } from './modules/gateway/limits.js';
 import { assertPublicUrl, DEFAULT_DENIED_HOST_SUFFIXES, type DestinationPolicy } from './net/destination-policy.js';
+import { parseIPv4, parseIPv6 } from './net/ip.js';
 import { MAX_TRACES_PER_OWNER, TRACE_RETENTION_DAYS } from './observability/trace-views.js';
 import { parseUsageRateCard, type UsageRateCard } from './observability/usage-cost.js';
 import { normalizeBaseUrl, SKILLX_DEFAULT_BASE_URL } from './skillx/client.js';
@@ -59,6 +60,13 @@ export interface GatewayConfig {
   dataEncryptionKeyId?: string;
   /** `UPSTREAM_ALLOW_PRIVATE_NETWORKS`: let upstream connections reach loopback/private hosts (loopback dev only). */
   upstreamAllowPrivateNetworks: boolean;
+  /**
+   * `UPSTREAM_PRIVATE_ALLOWLIST`: exact `host:port` upstream destinations reachable on any instance,
+   * public ones included, without `upstreamAllowPrivateNetworks`. Each host is a loopback or RFC 1918
+   * IP literal in URL form (`127.0.0.1`, `[::1]`); empty by default. Upstream traffic only: never the
+   * OTLP collector, Shield, webhooks or other public-only egress.
+   */
+  upstreamPrivateAllowlist: string[];
   /** `UPSTREAM_REQUIRE_TOOL_APPROVAL`: newly discovered upstream tools stay quarantined until a manager approves them. */
   upstreamRequireToolApproval: boolean;
   /**
@@ -450,6 +458,7 @@ export function parseConfig(env: Record<string, string | undefined>, defaults: {
     environment: env.DEPLOY_ENV ?? 'development',
     version: env.APP_VERSION ?? defaults.version,
     upstreamAllowPrivateNetworks: parseBoolean(env, 'UPSTREAM_ALLOW_PRIVATE_NETWORKS'),
+    upstreamPrivateAllowlist: parsePrivateAllowlist(env.UPSTREAM_PRIVATE_ALLOWLIST),
     upstreamRequireToolApproval: parseBoolean(env, 'UPSTREAM_REQUIRE_TOOL_APPROVAL'),
     mcpTasksEnabled: parseBoolean(env, 'MCP_TASKS_ENABLED'),
     mcpEventsEnabled: parseBoolean(env, 'MCP_EVENTS_ENABLED'),
@@ -1205,6 +1214,45 @@ function parseOrigins(value: string | undefined): string[] {
     }
     return url.origin;
   });
+}
+
+const ALLOWLIST_ENTRY = /^(\[[^\]]*\]|[^:[\]]*):(\d{1,5})$/;
+
+/**
+ * `UPSTREAM_PRIVATE_ALLOWLIST`: comma-separated exact `host:port` entries, each host an IP literal
+ * that is loopback (127.0.0.0/8, `[::1]`) or RFC 1918, the port mandatory. Hostnames, wildcards,
+ * CIDR ranges and every other address (unspecified, link-local and cloud metadata, CGNAT, ULA,
+ * public) are refused. Entries are returned as WHATWG URLs serialize them, so `[0:0::1]:80` becomes
+ * `[::1]:80`. Errors name the entry position, never its value.
+ */
+function parsePrivateAllowlist(value: string | undefined): string[] {
+  const entries = csv(value).map((entry, index) => {
+    const position = `UPSTREAM_PRIVATE_ALLOWLIST entry ${index + 1}`;
+    const match = ALLOWLIST_ENTRY.exec(entry);
+    if (!match) {
+      throw new Error(`${position} must be an IP literal with a port, like 127.0.0.1:18791 or [::1]:18791`);
+    }
+    const [, host = '', port = ''] = match;
+    if (port.startsWith('0') || Number(port) > 65535) throw new Error(`${position} port must be 1 to 65535`);
+    const v4 = parseIPv4(host);
+    const v6 = host.startsWith('[') ? parseIPv6(host) : null;
+    if (v4 === null && v6 === null) {
+      throw new Error(`${position} must name an IP address, not a hostname, wildcard or CIDR range`);
+    }
+    const a = v4 === null ? -1 : v4 >>> 24;
+    const b = v4 === null ? -1 : (v4 >>> 16) & 0xff;
+    const allowed =
+      v6 !== null
+        ? v6.every((word, index) => word === (index === 7 ? 1 : 0)) // ::1 only, no mapped forms
+        : a === 127 || a === 10 || (a === 172 && (b & 0xf0) === 16) || (a === 192 && b === 168);
+    if (!allowed) {
+      throw new Error(
+        `${position} must be a loopback (127.0.0.0/8, [::1]) or RFC 1918 address; link-local, metadata, unspecified and public addresses are refused`,
+      );
+    }
+    return `${new URL(`http://${host}/`).hostname}:${port}`;
+  });
+  return [...new Set(entries)];
 }
 
 function csv(value: string | undefined): string[] {

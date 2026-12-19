@@ -48,6 +48,7 @@ All upstream traffic goes through one guarded fetch
   connect-time `lookup` applies the same address policy (`isPermittedAddress`), so the connection
   goes only to an address that passed the check. Network-layer egress rules stay recommended as
   defense in depth for a self-hosted container.
-- Upstreams on private networks are unsupported on public instances by design.
+- Upstreams on private networks are unsupported on public instances by design, except exact
+  `IP:port` destinations an operator lists ([ADR 0041](0041-upstream-private-allowlist.md)).
 - The DoH resolver is an external dependency; when it is unreachable, new upstream requests fail
   closed.

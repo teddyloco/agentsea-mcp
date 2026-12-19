@@ -2,9 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   assertPublicDestination,
   assertPublicUrl,
+  createSafeFetch,
   DEFAULT_DENIED_HOST_SUFFIXES,
   type DestinationPolicy,
+  isAllowlistedAddress,
   isPermittedAddress,
+  publicOnly,
   REDACTED,
   redactUrl,
   type SafeFetchErrorCode,
@@ -250,4 +253,67 @@ describe('isPermittedAddress', () => {
       expect(isPermittedAddress(address, { allowPrivateNetworks: true })).toBe(false);
     },
   );
+});
+
+describe('privateAllowlist', () => {
+  const ALLOW: DestinationPolicy = {
+    privateAllowlist: ['127.0.0.1:18791', '[::1]:18792', '10.0.0.5:443'],
+    resolver: async () => ['127.0.0.1'],
+  };
+
+  it('allows exactly an allowlisted IP literal and port, http only on loopback', async () => {
+    expect(assertPublicUrl('http://127.0.0.1:18791/mcp', ALLOW).href).toBe('http://127.0.0.1:18791/mcp');
+    expect((await assertPublicDestination('http://[::1]:18792/mcp', ALLOW)).hostname).toBe('[::1]');
+    expect((await assertPublicDestination('http://[0:0::1]:18792/mcp', ALLOW)).hostname).toBe('[::1]');
+    expect(assertPublicUrl('https://10.0.0.5/mcp', ALLOW).hostname).toBe('10.0.0.5');
+    expect(codeOf(() => assertPublicUrl('http://10.0.0.5:443/mcp', ALLOW))).toBe('insecure_scheme');
+  });
+
+  it('refuses the same host on another port and other private hosts', () => {
+    expect(codeOf(() => assertPublicUrl('http://127.0.0.1:18790/mcp', ALLOW))).toBe('blocked_destination');
+    expect(codeOf(() => assertPublicUrl('http://127.0.0.1/mcp', ALLOW))).toBe('blocked_destination');
+    expect(codeOf(() => assertPublicUrl('http://127.0.0.2:18791/mcp', ALLOW))).toBe('blocked_destination');
+    expect(codeOf(() => assertPublicUrl('http://[::1]:18791/mcp', ALLOW))).toBe('blocked_destination');
+    expect(codeOf(() => assertPublicUrl('https://10.0.0.5:8443/mcp', ALLOW))).toBe('blocked_destination');
+    // A mapped form of the allowlisted address is another literal: never matched.
+    expect(codeOf(() => assertPublicUrl('http://[::ffff:127.0.0.1]:18791/mcp', ALLOW))).toBe('blocked_destination');
+  });
+
+  it('never opens a hostname, even one resolving to the allowlisted address', async () => {
+    expect(codeOf(() => assertPublicUrl('http://localhost:18791/mcp', ALLOW))).toBe('blocked_destination');
+    expect(codeOf(() => assertPublicUrl('http://memory:18791/mcp', ALLOW))).toBe('blocked_destination');
+    expect(await asyncCodeOf(assertPublicDestination('https://memory.example:18791/mcp', ALLOW))).toBe(
+      'blocked_destination',
+    );
+  });
+
+  it('never opens link-local, metadata, unspecified or public addresses, even when listed', () => {
+    const listed: DestinationPolicy = {
+      privateAllowlist: ['169.254.169.254:80', '0.0.0.0:80', '[fe80::1]:80', '93.184.216.34:443'],
+    };
+    expect(codeOf(() => assertPublicUrl('http://169.254.169.254/latest/meta-data/', listed))).toBe(
+      'blocked_destination',
+    );
+    expect(codeOf(() => assertPublicUrl('http://0.0.0.0/', listed))).toBe('blocked_destination');
+    expect(codeOf(() => assertPublicUrl('http://[fe80::1]/', listed))).toBe('blocked_destination');
+    expect(isAllowlistedAddress('169.254.169.254', 80, listed)).toBe(false);
+    expect(isAllowlistedAddress('93.184.216.34', 443, listed)).toBe(false);
+  });
+
+  it('refuses a redirect from the allowlisted destination to another private port', async () => {
+    const upstream = vi.fn(async (input: string | URL | Request) =>
+      String(input) === 'http://127.0.0.1:18791/mcp'
+        ? new Response(null, { status: 302, headers: { location: 'http://127.0.0.1:6379/' } })
+        : new Response('reached'),
+    );
+    const safeFetch = createSafeFetch({ ...ALLOW, fetch: upstream as typeof fetch });
+    expect(await asyncCodeOf(safeFetch('http://127.0.0.1:18791/mcp'))).toBe('blocked_destination');
+    expect(upstream).toHaveBeenCalledTimes(1);
+  });
+
+  it('is dropped by publicOnly, with the private-network opt-in', () => {
+    const open = publicOnly({ ...ALLOW, allowPrivateNetworks: true });
+    expect(open.resolver).toBe(ALLOW.resolver);
+    expect(codeOf(() => assertPublicUrl('http://127.0.0.1:18791/mcp', open))).toBe('blocked_destination');
+  });
 });

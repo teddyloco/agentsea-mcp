@@ -14,7 +14,7 @@ import {
   serverDisconnectedEvent,
   toolSchemaChangedEvent,
 } from '../../events/index.js';
-import type { DestinationPolicy } from '../../net/destination-policy.js';
+import { type DestinationPolicy, publicOnly } from '../../net/destination-policy.js';
 import { createDohResolver, type Resolver } from '../../net/dns.js';
 import { createSafeFetch } from '../../net/safe-fetch.js';
 import { logFailure } from '../../observability/log-line.js';
@@ -262,11 +262,12 @@ export class GatewayUnavailableError extends Error {
 /**
  * The SSRF policy for upstream traffic: the default denied zones plus every name this instance
  * answers to (the MCP host and each `ALLOWED_HOSTS` entry, so no alias recurses into ourselves), and
- * private networks only by explicit loopback-dev opt-in. Loopback names are left to that opt-in, so
- * a loopback dev instance can still reach a local upstream on another port.
+ * private networks only by explicit loopback-dev opt-in or as an exact `UPSTREAM_PRIVATE_ALLOWLIST`
+ * destination. Loopback names are left to that opt-in, so a loopback dev instance can still reach a
+ * local upstream on another port. Destinations that must stay public derive from it with `publicOnly`.
  */
 export function destinationPolicyFor(config: GatewayConfig, resolver: Resolver): DestinationPolicy {
-  return { ...egressPolicyOf(config), resolver };
+  return { ...egressPolicyOf(config), privateAllowlist: config.upstreamPrivateAllowlist, resolver };
 }
 
 /** Returns a per-runtime memoized context loader. A failed keyring import is retried on the next call. */
@@ -365,8 +366,7 @@ async function build(
         // the pull to a host that is not on the list. Public destinations only, like webhooks.
         pullFetch: (limits) =>
           createSafeFetch({
-            ...destinationPolicy,
-            allowPrivateNetworks: false,
+            ...publicOnly(destinationPolicy),
             credentialHeaders: [],
             maxRedirects: 0,
             ...limits,
@@ -385,8 +385,7 @@ async function build(
   // bounced to another host, and private addresses are refused whatever the upstream opt-in says.
   const rerankFetch = config.decisionRerankEnabled
     ? createSafeFetch({
-        ...destinationPolicy,
-        allowPrivateNetworks: false,
+        ...publicOnly(destinationPolicy),
         credentialHeaders: ['authorization'],
         maxRedirects: 0,
         maxResponseBytes: MAX_RERANK_RESPONSE_BYTES,
@@ -399,8 +398,7 @@ async function build(
   const subscriptionProviderFetch =
     config.subscriptionsEnabled && config.subscriptionsOpenCodeGoGatewayEnabled
       ? createSafeFetch({
-          ...destinationPolicy,
-          allowPrivateNetworks: false,
+          ...publicOnly(destinationPolicy),
           credentialHeaders: ['authorization'],
           maxRedirects: 0,
           maxResponseBytes: OPENCODE_GO_MAX_RESPONSE_BYTES,

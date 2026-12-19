@@ -53,6 +53,8 @@ export interface Env {
   DATA_ENCRYPTION_KEYS?: string;
   DATA_ENCRYPTION_KEY_ID?: string;
   UPSTREAM_ALLOW_PRIVATE_NETWORKS?: string;
+  /** Node only: any value refuses startup, because Workers cannot reach private hosts. */
+  UPSTREAM_PRIVATE_ALLOWLIST?: string;
   UPSTREAM_REQUIRE_TOOL_APPROVAL?: string;
   UPSTREAM_MAX_RESULT_BYTES?: string;
   /** `true` advertises the MCP Tasks extension and serves catalog refreshes as tasks. */
@@ -178,6 +180,11 @@ let skillsPromise: Promise<SkillProvider> | undefined;
 
 /** Parse the string variables; the database and bucket bindings are never part of the configuration. */
 function configFor(env: Env): GatewayConfig {
+  if (env.UPSTREAM_PRIVATE_ALLOWLIST?.trim()) {
+    throw new Error(
+      'UPSTREAM_PRIVATE_ALLOWLIST is not supported on Cloudflare Workers, which cannot reach private hosts: unset it or run the Node gateway',
+    );
+  }
   const { DB: _db, ARTIFACTS: _artifacts, ...vars } = env;
   return parseConfig(vars as unknown as Record<string, string | undefined>, { version: VERSION });
 }
@@ -201,6 +208,7 @@ function appFor(env: Env): Promise<App> {
     env.DATA_ENCRYPTION_KEYS,
     env.DATA_ENCRYPTION_KEY_ID,
     env.UPSTREAM_ALLOW_PRIVATE_NETWORKS,
+    env.UPSTREAM_PRIVATE_ALLOWLIST,
     env.UPSTREAM_REQUIRE_TOOL_APPROVAL,
     env.UPSTREAM_MAX_RESULT_BYTES,
     env.MCP_TASKS_ENABLED,
