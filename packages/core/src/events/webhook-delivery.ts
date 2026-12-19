@@ -1,4 +1,9 @@
-import { assertPublicDestination, assertPublicUrl, type DestinationPolicy } from '../net/destination-policy.js';
+import {
+  assertPublicDestination,
+  assertPublicUrl,
+  type DestinationPolicy,
+  publicOnly,
+} from '../net/destination-policy.js';
 import { SafeFetchError } from '../net/errors.js';
 import { createSafeFetch } from '../net/safe-fetch.js';
 import type { SqlDatabase, SqlStatement } from '../store/sql.js';
@@ -67,10 +72,11 @@ export class WebhookUrlRefusedError extends Error {
 
 /**
  * The destination policy for webhooks: the gateway's own (its hosts and the default denied zones,
- * DNS check included) with private networks always refused, whatever the upstream opt-in says.
+ * DNS check included) with private networks always refused, whatever the upstream opt-in or
+ * private allowlist says.
  */
 export function webhookPolicy(policy: DestinationPolicy): DestinationPolicy {
-  return { ...policy, allowPrivateNetworks: false };
+  return publicOnly(policy);
 }
 
 /**

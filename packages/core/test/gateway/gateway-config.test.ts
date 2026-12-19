@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { parseConfig } from '../../src/config.js';
+import { collectorPolicyOf, parseConfig } from '../../src/config.js';
+import { webhookPolicy } from '../../src/events/webhook-delivery.js';
 import { resolveRuntime } from '../../src/http-app.js';
+import { destinationPolicyFor } from '../../src/modules/gateway/context.js';
 import { DEFAULT_MODULES } from '../../src/modules/registry.js';
+import { assertPublicUrl } from '../../src/net/index.js';
 import { openNodeSqlite } from '../../src/store/node-sqlite.js';
 import { ISSUER, RESOURCE } from '../helpers.js';
 import { KEYRING } from './gateway-harness.js';
@@ -37,6 +40,63 @@ describe('gateway configuration', () => {
       { version: 't' },
     );
     expect(local.upstreamAllowPrivateNetworks).toBe(true);
+  });
+
+  it('accepts exact loopback and RFC 1918 host:port entries on a public instance', () => {
+    expect(parse({}).upstreamPrivateAllowlist).toEqual([]);
+    const config = parse({
+      UPSTREAM_PRIVATE_ALLOWLIST:
+        ' 127.0.0.1:18791, [0:0:0:0:0:0:0:1]:18791,10.1.2.3:443,172.16.0.9:8080,192.168.1.2:1,127.0.0.1:18791',
+    });
+    expect(config.upstreamPrivateAllowlist).toEqual([
+      '127.0.0.1:18791',
+      '[::1]:18791',
+      '10.1.2.3:443',
+      '172.16.0.9:8080',
+      '192.168.1.2:1',
+    ]);
+    // Independent of the private-network opt-in, which still needs a loopback instance.
+    expect(config.upstreamAllowPrivateNetworks).toBe(false);
+    expect(() => parse({ UPSTREAM_PRIVATE_ALLOWLIST: '127.0.0.1:1', UPSTREAM_ALLOW_PRIVATE_NETWORKS: 'true' })).toThrow(
+      /loopback/,
+    );
+  });
+
+  it.each([
+    ['localhost:18791', /IP address, not a hostname/],
+    ['memory.internal:18791', /IP address, not a hostname/],
+    ['*:18791', /IP address, not a hostname/],
+    ['10.0.0.0/8:443', /IP address, not a hostname/],
+    ['127.0.0.1', /with a port/],
+    ['[::1]', /with a port/],
+    ['::1:18791', /with a port/],
+    ['127.0.0.1:', /with a port/],
+    ['127.0.0.1:0', /1 to 65535/],
+    ['127.0.0.1:65536', /1 to 65535/],
+    ['127.0.0.1:080', /1 to 65535/],
+    ['127.1:18791', /IP address/],
+    ['169.254.169.254:80', /RFC 1918/],
+    ['169.254.0.1:80', /RFC 1918/],
+    ['[fe80::1]:80', /RFC 1918/],
+    ['0.0.0.0:80', /RFC 1918/],
+    ['[::]:80', /RFC 1918/],
+    ['[::ffff:127.0.0.1]:80', /RFC 1918/],
+    ['100.64.0.1:80', /RFC 1918/],
+    ['[fd00::1]:80', /RFC 1918/],
+    ['93.184.216.34:443', /RFC 1918/],
+  ])('refuses the entry %s, naming its position', (entry, message) => {
+    const run = () => parse({ UPSTREAM_PRIVATE_ALLOWLIST: `127.0.0.1:18791,${entry}` });
+    expect(run).toThrow(message);
+    expect(run).toThrow(/UPSTREAM_PRIVATE_ALLOWLIST entry 2 /);
+  });
+
+  it('opens allowlisted destinations to upstreams only, never the collector or webhooks', () => {
+    const config = parse({ UPSTREAM_PRIVATE_ALLOWLIST: '127.0.0.1:18791' });
+    const target = 'http://127.0.0.1:18791/mcp';
+    const upstream = destinationPolicyFor(config, async () => []);
+    expect(assertPublicUrl(target, upstream).port).toBe('18791');
+    expect(() => assertPublicUrl(target, collectorPolicyOf(config))).toThrow(/not allowed/);
+    expect(() => assertPublicUrl(target, webhookPolicy(upstream))).toThrow(/not allowed/);
   });
 });
 

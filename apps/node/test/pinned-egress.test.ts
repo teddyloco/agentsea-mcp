@@ -137,6 +137,61 @@ describe('createPinnedFetch', () => {
     await pinned.close();
   });
 
+  describe('with a private allowlist', () => {
+    let other: Server;
+    let otherPort: number;
+    beforeAll(async () => {
+      // Another loopback port, whose /bounce redirects to the first server's port.
+      other = createServer((req, res) => {
+        if (req.url === '/bounce') res.writeHead(302, { location: `http://127.0.0.1:${port}/` }).end();
+        else res.end('other');
+      });
+      await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+      otherPort = (other.address() as AddressInfo).port;
+    });
+    afterAll(async () => {
+      await new Promise<void>((resolve) => other.close(() => resolve()));
+    });
+
+    it('connects to the exact allowlisted IP and port only, checked on the socket', async () => {
+      const pinned = createPinnedFetch({ privateAllowlist: [`127.0.0.1:${port}`] });
+      expect(await (await pinned.fetch(`http://127.0.0.1:${port}/`)).text()).toBe('reached');
+      const error = await pinned.fetch(`http://127.0.0.1:${otherPort}/`).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(SafeFetchError);
+      expect(error).toMatchObject({ code: 'blocked_destination' });
+      await pinned.close();
+    });
+
+    it('refuses at connect time a redirect the fetch follows on its own to a non-allowlisted port', async () => {
+      // No SSRF guard in front: undici follows the 302 itself, so only the connector can refuse it.
+      const pinned = createPinnedFetch({ privateAllowlist: [`127.0.0.1:${otherPort}`] });
+      expect(await (await pinned.fetch(`http://127.0.0.1:${otherPort}/`)).text()).toBe('other');
+      await expect(pinned.fetch(`http://127.0.0.1:${otherPort}/bounce`, { redirect: 'follow' })).rejects.toMatchObject({
+        code: 'blocked_destination',
+      });
+      await pinned.close();
+    });
+
+    it('refuses a hostname that resolves to the allowlisted address', async () => {
+      const pinned = createPinnedFetch(
+        { privateAllowlist: [`127.0.0.1:${port}`] },
+        { lookup: resolvesTo('127.0.0.1') },
+      );
+      await expect(pinned.fetch(`http://memory.example:${port}/`)).rejects.toMatchObject({
+        code: 'blocked_destination',
+      });
+      await pinned.close();
+    });
+
+    it('never opens the cloud metadata address, even when listed', async () => {
+      const pinned = createPinnedFetch({ privateAllowlist: ['169.254.169.254:80'] });
+      await expect(pinned.fetch('http://169.254.169.254/latest/meta-data/')).rejects.toMatchObject({
+        code: 'blocked_destination',
+      });
+      await pinned.close();
+    });
+  });
+
   it('streams an allowed response body through the SSRF guard', async () => {
     const pinned = createPinnedFetch({ allowPrivateNetworks: true }, { lookup: resolvesTo('127.0.0.1') });
     const safeFetch = createSafeFetch({ allowPrivateNetworks: true, fetch: pinned.fetch });

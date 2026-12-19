@@ -45,6 +45,20 @@ describe('worker entry', () => {
     expect(await res.text()).not.toContain('not a url');
   });
 
+  it('refuses to start with UPSTREAM_PRIVATE_ALLOWLIST, which Workers cannot reach', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await worker.fetch(new Request('https://staging.mcp.agentsea.space/healthz'), {
+      ...env,
+      UPSTREAM_PRIVATE_ALLOWLIST: '127.0.0.1:18791',
+    });
+    expect(res.status).toBe(503);
+    expect(error).toHaveBeenCalledWith(
+      'gateway startup error',
+      expect.stringContaining('UPSTREAM_PRIVATE_ALLOWLIST is not supported on Cloudflare Workers'),
+    );
+    error.mockRestore();
+  });
+
   it('refuses to serve with an owner pin that is not a single subject id', async () => {
     const res = await worker.fetch(new Request('https://staging.mcp.agentsea.space/healthz'), {
       ...env,

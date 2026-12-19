@@ -3,7 +3,9 @@ export {
   assertPublicUrl,
   DEFAULT_DENIED_HOST_SUFFIXES,
   type DestinationPolicy,
+  isAllowlistedAddress,
   isPermittedAddress,
+  publicOnly,
 } from './destination-policy.js';
 export { createDohResolver, type DohResolverOptions, type Resolver } from './dns.js';
 export { SafeFetchError, type SafeFetchErrorCode } from './errors.js';

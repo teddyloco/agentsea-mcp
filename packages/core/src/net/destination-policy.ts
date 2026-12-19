@@ -18,6 +18,14 @@ export interface DestinationPolicy {
    */
   allowPrivateNetworks?: boolean;
   /**
+   * Exact `host:port` destinations opened without `allowPrivateNetworks` (`UPSTREAM_PRIVATE_ALLOWLIST`):
+   * the host as a WHATWG URL serializes an IP literal (`127.0.0.1`, `[::1]`), the port always
+   * explicit. Only a URL naming that IP literal on that port matches, never a hostname, whatever it
+   * resolves to, so there is no DNS rebinding path. Only loopback and private addresses can match;
+   * link-local, metadata and reserved addresses stay refused. Plain `http` stays loopback-only.
+   */
+  privateAllowlist?: readonly string[];
+  /**
    * Host suffixes that are always refused (the host itself and its subdomains). Replaces
    * {@link DEFAULT_DENIED_HOST_SUFFIXES}; spread the default to extend it instead.
    */
@@ -68,6 +76,32 @@ export function isPermittedAddress(address: string, policy: Pick<DestinationPoli
   return cls !== null && permits(cls, policy);
 }
 
+/**
+ * Whether an IP-literal destination exactly matches an entry of `policy.privateAllowlist`. `address`
+ * is the IP literal as a URL carries it (IPv6 with or without brackets), `port` the port actually
+ * connected to. Hostnames, public and forbidden addresses never match. Runtimes that control their
+ * own sockets (the Node adapter) check every connection with it, not just the URL.
+ */
+export function isAllowlistedAddress(
+  address: string,
+  port: number,
+  policy: Pick<DestinationPolicy, 'privateAllowlist'>,
+): boolean {
+  if (!policy.privateAllowlist?.length) return false;
+  const host = address.replace(/^\[|\]$/g, '');
+  const cls = classifyIp(host);
+  if (cls !== 'loopback' && cls !== 'private') return false;
+  return policy.privateAllowlist.includes(`${host.includes(':') ? `[${host}]` : host}:${port}`);
+}
+
+/**
+ * `policy` with every private-network opening removed (the opt-in and the allowlist), for
+ * destinations that must be public whatever the upstream configuration says.
+ */
+export function publicOnly<P extends DestinationPolicy>(policy: P): P {
+  return { ...policy, allowPrivateNetworks: false, privateAllowlist: [] };
+}
+
 function parseUrl(input: string | URL): URL {
   try {
     return new URL(input);
@@ -85,7 +119,8 @@ function checkUrl(input: string | URL, policy: DestinationPolicy): { url: URL; c
     throw new SafeFetchError('blocked_destination', `destination ${describeTarget(url)} must not embed credentials`);
   }
   const cls = classifyHost(url.hostname, policy);
-  if (!permits(cls, policy)) {
+  const port = url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80;
+  if (!permits(cls, policy) && !isAllowlistedAddress(url.hostname, port, policy)) {
     throw new SafeFetchError('blocked_destination', `destination ${describeTarget(url)} is not allowed (${cls})`);
   }
   if (url.protocol === 'http:' && cls !== 'loopback') {
@@ -96,8 +131,9 @@ function checkUrl(input: string | URL, policy: DestinationPolicy): { url: URL; c
 
 /**
  * Synchronous checks on a destination URL: https only (http only for loopback with
- * `allowPrivateNetworks`), no embedded credentials, no private or reserved IP literals, no local,
- * single-label or denied hostnames. Returns the parsed URL; throws {@link SafeFetchError}. It does
+ * `allowPrivateNetworks` or an allowlisted loopback destination), no embedded credentials, no
+ * private or reserved IP literals except an exact `privateAllowlist` match, no local, single-label or
+ * denied hostnames. Returns the parsed URL; throws {@link SafeFetchError}. It does
  * not consult `policy.resolver`; use {@link assertPublicDestination} for the DNS check.
  */
 export function assertPublicUrl(input: string | URL, policy: DestinationPolicy = {}): URL {

@@ -97,9 +97,13 @@ export async function createNodeGateway(
   const registryEgress = createPinnedFetch({}, lookupOption(options));
   const skills = withSkillxSkills(builtin, config.skillx, { fetch: registryEgress.fetch });
   // Upstream connections go through the SSRF guard on top of a fetch that pins every socket to an
-  // address the same policy allows, closing the gap between the DNS check and the connection.
+  // address the same policy allows, closing the gap between the DNS check and the connection. The
+  // `UPSTREAM_PRIVATE_ALLOWLIST` destinations are opened here only, checked again on every socket.
   const egress = createPinnedFetch(
-    { allowPrivateNetworks: config.upstreamAllowPrivateNetworks },
+    {
+      allowPrivateNetworks: config.upstreamAllowPrivateNetworks,
+      privateAllowlist: config.upstreamPrivateAllowlist,
+    },
     lookupOption(options),
   );
   // MCP Events webhooks, artifact pulls, rerank model providers and subscription providers get their own pinned connections

@@ -57,7 +57,10 @@ export const MAX_METADATA_REDIRECTS = 1;
 export interface OAuthServiceOptions {
   db: SqlDatabase;
   vault: CredentialVault;
-  /** SSRF policy applied to every discovery, registration, token and revocation request. */
+  /**
+   * SSRF policy applied to every discovery, registration, token and revocation request, its private
+   * allowlist narrowed to the upstream's own destination.
+   */
   policy: DestinationPolicy;
   /** Underlying fetch wrapped by the SSRF guard; defaults to the global fetch. */
   fetch?: typeof fetch;
@@ -150,15 +153,22 @@ export function createOAuthService(options: OAuthServiceOptions) {
     maxResponseBytes: MAX_OAUTH_RESPONSE_BYTES,
     ...(options.fetch ? { fetch: options.fetch } : {}),
   };
-  // Anything carrying a code, token or secret never follows a redirect.
-  const tokenFetch = createSafeFetch({ ...base, maxRedirects: 0 });
-  const client = createOAuthClient(tokenFetch, now);
+  /**
+   * Token, refresh and revocation requests for a grant on `resource` (the upstream's own origin).
+   * Anything carrying a code, token or secret never follows a redirect.
+   */
+  const clientFor = (resource: string) =>
+    createOAuthClient(
+      createSafeFetch({ ...base, ...ownDestinationPolicy(options.policy, resource), maxRedirects: 0 }),
+      now,
+    );
 
   /**
-   * Discovery and registration for one start, sharing an allowance of {@link MAX_START_REQUESTS}
-   * requests. Metadata may follow {@link MAX_METADATA_REDIRECTS} redirect.
+   * Discovery and registration for one start on the upstream at `serverUrl`, sharing an allowance of
+   * {@link MAX_START_REQUESTS} requests. Metadata may follow {@link MAX_METADATA_REDIRECTS} redirect.
    */
-  function startSession() {
+  function startSession(serverUrl: string) {
+    const policy = ownDestinationPolicy(options.policy, serverUrl);
     let used = 0;
     let exhausted = false;
     const allowance: typeof fetch = async (input, init) => {
@@ -171,10 +181,10 @@ export function createOAuthService(options: OAuthServiceOptions) {
     };
     return {
       discovery: createOAuthDiscovery(
-        createSafeFetch({ ...base, fetch: allowance, maxRedirects: MAX_METADATA_REDIRECTS }),
-        options.policy,
+        createSafeFetch({ ...base, ...policy, fetch: allowance, maxRedirects: MAX_METADATA_REDIRECTS }),
+        policy,
       ),
-      client: createOAuthClient(createSafeFetch({ ...base, fetch: allowance, maxRedirects: 0 }), now),
+      client: createOAuthClient(createSafeFetch({ ...base, ...policy, fetch: allowance, maxRedirects: 0 }), now),
       exhausted: () => exhausted,
     };
   }
@@ -282,7 +292,7 @@ export function createOAuthService(options: OAuthServiceOptions) {
       budget?: OwnerScope,
     ): Promise<StartResult> {
       await flows.assertRoom(owner, budget);
-      const session = startSession();
+      const session = startSession(connection.url);
       try {
         return await startFlow(owner, connection, input, session, budget);
       } catch (error) {
@@ -383,7 +393,7 @@ export function createOAuthService(options: OAuthServiceOptions) {
       const { flow } = redeemed;
       let grant: OAuthGrant;
       try {
-        grant = await client.exchangeCode({
+        grant = await clientFor(flow.resource).exchangeCode({
           issuer: flow.issuer,
           tokenEndpoint: flow.tokenEndpoint,
           ...(flow.revocationEndpoint ? { revocationEndpoint: flow.revocationEndpoint } : {}),
@@ -409,15 +419,28 @@ export function createOAuthService(options: OAuthServiceOptions) {
 
     async refresh(grant: OAuthGrant, owner: string): Promise<OAuthGrant> {
       try {
-        return await client.refresh(grant);
+        return await clientFor(grant.resource).refresh(grant);
       } catch (error) {
         await forgetRejectedClient(error, owner, grant.issuer, grant.client);
         throw error;
       }
     },
 
-    revoke: (grant: OAuthGrant) => client.revoke(grant),
+    revoke: (grant: OAuthGrant) => clientFor(grant.resource).revoke(grant),
   };
+}
+
+/**
+ * `policy` with its private allowlist narrowed to the upstream's own destination (the IP literal and
+ * port of `upstreamUrl`, when listed): an allowlisted upstream may run OAuth on its own origin, but
+ * metadata it or any other upstream publishes (resource metadata, issuer, authorization, token,
+ * registration and revocation endpoints) can never point the gateway at another listed service.
+ * Every other rule, the loopback development opt-in included, is unchanged.
+ */
+function ownDestinationPolicy(policy: DestinationPolicy, upstreamUrl: string): DestinationPolicy {
+  const url = new URL(upstreamUrl);
+  const own = `${url.hostname}:${url.port || (url.protocol === 'https:' ? 443 : 80)}`;
+  return { ...policy, privateAllowlist: policy.privateAllowlist?.includes(own) ? [own] : [] };
 }
 
 export type OAuthService = ReturnType<typeof createOAuthService>;
