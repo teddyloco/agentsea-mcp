@@ -6,6 +6,7 @@ import {
   RegexTooComplex,
   regexCost,
 } from '../../src/modules/gateway/regex-cost.js';
+import { perfBudget } from '../perf-budget.js';
 
 const nested = (depth: number): string => `${'('.repeat(depth)}a${')'.repeat(depth)}`;
 
@@ -96,7 +97,7 @@ describe('regexCost', () => {
     const start = performance.now();
     expect(regexCost(nested(255)).exponent).toBeLessThanOrEqual(1);
     expect(regexCost(`^${'(?:a|b)'.repeat(70)}$`).exponent).toBeLessThanOrEqual(1);
-    expect(performance.now() - start).toBeLessThan(50);
+    expect(performance.now() - start).toBeLessThan(perfBudget(50));
   });
 
   it('refuses repetition counts past the cap', () => {

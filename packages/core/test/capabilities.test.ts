@@ -17,6 +17,10 @@ import { SUPPORTED_PROTOCOL_VERSIONS } from '../src/tools/diagnostics-tools.js';
 import { r2Fixture } from './artifacts/artifact-fixtures.js';
 import { KEYRING, SUBSCRIPTIONS_ON } from './gateway/gateway-harness.js';
 import { connectClient, createTestApp, ISSUER, RESOURCE } from './helpers.js';
+import { perfBudget } from './perf-budget.js';
+
+/** Timeout of a test that walks every scope subset: slow on a loaded runner. */
+const SLOW_TEST_MS = perfBudget(30_000);
 
 const URL_CAPABILITIES = 'https://gw.test/api/v1/capabilities';
 const COLLECTOR_KEY = `collector-${crypto.randomUUID()}`;
@@ -435,55 +439,59 @@ describe('capability registry', () => {
     expect(probes).toBe(0);
   });
 
-  it('lists the same gateway tools with the reduced probe as with every subset, with every gateway scope on', () => {
-    const gateway = createGatewayModule();
-    const config = parseConfig(
-      {
-        MCP_RESOURCE_URL: RESOURCE,
-        OAUTH_ISSUER: ISSUER,
-        DEPLOY_ENV: 'test',
-        MODULES: 'gateway',
-        ...SUBSCRIPTIONS_ON,
-        SUBSCRIPTION_SCHEDULING_ENABLED: 'true',
-        OBSERVABILITY_ENABLED: 'true',
-        OBSERVABILITY_OPERATOR_SUBJECTS: 'operator-1',
-        EMA_ENABLED: 'true',
-        EMA_ADMIN_SUBJECTS: 'admin-1',
-        MCP_TASKS_ENABLED: 'true',
-        ARTIFACTS_ENABLED: 'true',
-        MCP_FILE_TRANSFER_ENABLED: 'true',
-        MCP_APPS_ENABLED: 'true',
-      },
-      { version: '1.2.3' },
-    );
-    const { services } = resolveRuntime({
-      config,
-      skills: undefined as never,
-      db: openNodeSqlite(),
-      artifactStorage: r2Fixture().storage,
-      modules: [gateway],
-    });
-    const scopes = enforcedScopes(gateway, config);
-    // Every scope the gateway can enforce, so the reduced probe (more than eight) is the one in use.
-    expect(scopes).toEqual(gateway.scopes);
-    expect(scopes).toHaveLength(12);
-    const reduced = moduleTools(gateway, services);
-    const names = reduced.map((tool) => tool.name);
-    // Each flag's tools are listed, so the comparison covers them all.
-    for (const name of [
-      'observability_tenant_get_overview',
-      'observability_operator_get_overview',
-      'subscription_schedule',
-      'mcp_refresh_catalog',
-      'artifact_upload',
-    ]) {
-      expect(names).toContain(name);
-    }
-    expect(reduced).toEqual(moduleTools(gateway, services, { exhaustive: true }));
-    // No tool falls back to needing every enforced scope (a requirement the reduced probe cannot see).
-    expect(reduced.filter((tool) => tool.scopes.length === scopes.length)).toEqual([]);
-    // Exhaustive over every scope subset: slow on a loaded runner, so it gets a wider timeout.
-  }, 30_000);
+  it(
+    'lists the same gateway tools with the reduced probe as with every subset, with every gateway scope on',
+    () => {
+      const gateway = createGatewayModule();
+      const config = parseConfig(
+        {
+          MCP_RESOURCE_URL: RESOURCE,
+          OAUTH_ISSUER: ISSUER,
+          DEPLOY_ENV: 'test',
+          MODULES: 'gateway',
+          ...SUBSCRIPTIONS_ON,
+          SUBSCRIPTION_SCHEDULING_ENABLED: 'true',
+          OBSERVABILITY_ENABLED: 'true',
+          OBSERVABILITY_OPERATOR_SUBJECTS: 'operator-1',
+          EMA_ENABLED: 'true',
+          EMA_ADMIN_SUBJECTS: 'admin-1',
+          MCP_TASKS_ENABLED: 'true',
+          ARTIFACTS_ENABLED: 'true',
+          MCP_FILE_TRANSFER_ENABLED: 'true',
+          MCP_APPS_ENABLED: 'true',
+        },
+        { version: '1.2.3' },
+      );
+      const { services } = resolveRuntime({
+        config,
+        skills: undefined as never,
+        db: openNodeSqlite(),
+        artifactStorage: r2Fixture().storage,
+        modules: [gateway],
+      });
+      const scopes = enforcedScopes(gateway, config);
+      // Every scope the gateway can enforce, so the reduced probe (more than eight) is the one in use.
+      expect(scopes).toEqual(gateway.scopes);
+      expect(scopes).toHaveLength(12);
+      const reduced = moduleTools(gateway, services);
+      const names = reduced.map((tool) => tool.name);
+      // Each flag's tools are listed, so the comparison covers them all.
+      for (const name of [
+        'observability_tenant_get_overview',
+        'observability_operator_get_overview',
+        'subscription_schedule',
+        'mcp_refresh_catalog',
+        'artifact_upload',
+      ]) {
+        expect(names).toContain(name);
+      }
+      expect(reduced).toEqual(moduleTools(gateway, services, { exhaustive: true }));
+      // No tool falls back to needing every enforced scope (a requirement the reduced probe cannot see).
+      expect(reduced.filter((tool) => tool.scopes.length === scopes.length)).toEqual([]);
+      // Exhaustive over every scope subset: slow on a loaded runner, so it gets a wider timeout.
+    },
+    SLOW_TEST_MS,
+  );
 
   it('lists a module whose tool registration fails without its tools instead of failing the app', async () => {
     const errors: unknown[][] = [];

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { ensureSchema } from '@agentsea-mcp/core';
 import { openNodeSqlite } from '@agentsea-mcp/core/node-sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { perfBudget } from '../../../packages/core/test/perf-budget.js';
 import {
   createInFlightTracker,
   createNodeGateway,
@@ -129,7 +130,9 @@ describe('Node server', () => {
     await (await fetch(`${server.url}/healthz`)).text();
     const startedAt = Date.now();
     await Promise.all([server.close(), server.close()]);
-    expect(Date.now() - startedAt).toBeLessThan(2_000);
+    // Without closing idle connections the close waits out Node's 5 s keep-alive timeout, so the
+    // scaled bound stays under it.
+    expect(Date.now() - startedAt).toBeLessThan(Math.min(perfBudget(2_000), 4_000));
     await expect(fetch(`${server.url}/healthz`)).rejects.toThrow();
   });
 
