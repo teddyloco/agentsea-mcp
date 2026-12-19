@@ -6,6 +6,8 @@
 3. Title the pull request as a [Conventional Commit](https://www.conventionalcommits.org/)
    (`feat(skills): ...`, `fix(auth): ...`). Squash-merge titles drive versions and release notes.
 4. Run `pnpm lint`, `pnpm test:changed` (or the full `pnpm typecheck && pnpm test`) before pushing.
+   Timing bounds in tests go through `perfBudget()` (`packages/core/test/perf-budget.ts`); on a
+   loaded machine set `PERF_BUDGET_MULTIPLIER` (CI uses 5) to widen them and the per-test timeout.
 5. Never commit secrets, private repository details or commercial skill content. Test data is
    synthetic.
 

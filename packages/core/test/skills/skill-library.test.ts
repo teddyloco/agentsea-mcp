@@ -11,6 +11,7 @@ import {
 import { sha256Hex } from '../../src/skillx/index.js';
 import { openNodeSqlite } from '../../src/store/node-sqlite.js';
 import { ensureSchema } from '../../src/store/sql.js';
+import { perfBudget } from '../perf-budget.js';
 import { createLibraryRegistry, PACKAGE } from './library-registry.js';
 
 const SKILL = 'skill://acme/notes/SKILL.md';
@@ -364,7 +365,7 @@ describe('skill library', () => {
     expect(await library.provider.get(SKILL, principal('user-1'))).toMatchObject({ uri: SKILL });
     // SKILL.md was read and verified at install, so it is served from the verified bytes.
     expect(decoder.decode((await library.provider.read(SKILL, principal('user-1')))?.bytes)).toContain('# Notes 1.0.0');
-    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(Date.now() - started).toBeLessThan(perfBudget(1_000));
     // The re-check fails like a dropped connection: the verified build keeps serving.
     registry.unhang();
     await settle();

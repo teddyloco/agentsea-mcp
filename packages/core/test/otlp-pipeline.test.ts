@@ -5,6 +5,7 @@ import { createTelemetryExporter } from '../src/telemetry/instrument.js';
 import { createOtlpExporter, type OtlpExporterOptions, type OtlpLimits } from '../src/telemetry/otlp-exporter.js';
 import type { SpanRecord } from '../src/telemetry/tracer.js';
 import { connectClient, createTestApp, ISSUER, RESOURCE } from './helpers.js';
+import { perfBudget } from './perf-budget.js';
 
 const BASE_ENV = { MCP_RESOURCE_URL: RESOURCE, OAUTH_ISSUER: ISSUER };
 const OPT_IN = { OTEL_EXPORTER_OTLP_ALLOW_PRIVATE_NETWORKS: 'true' };
@@ -188,7 +189,7 @@ describe('OTLP export pipeline', () => {
     const ex = exporter(c, { metricsUrl: undefined, logsUrl: undefined, timeoutMs: 20 });
     const started = Date.now();
     await expect(ex.export([span()])).resolves.toBeUndefined();
-    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(Date.now() - started).toBeLessThan(perfBudget(2_000));
     expect(ex.health().traces.lastFailureClass).toBe('timeout');
   });
 
