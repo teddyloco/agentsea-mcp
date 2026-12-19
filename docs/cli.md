@@ -29,6 +29,14 @@ token: Claude Code `headersHelper` (the shim prints the header; `sh` only, no No
 file, omp an `Authorization: "!<shim> auth-helper --format bearer"` command, and Cursor and
 Antigravity (`agy`) a stdio `bridge` that reads the token file for every request.
 
+The Codex block exports `AGENTSEA_MCP_TOKEN` from the shell startup files above, so every process
+started from such a shell inherits the token, not only Codex. Codex has no per-server command
+helper, so this is the cost of keeping the token out of `config.toml`. If that is not acceptable,
+use another agent, or remove the marked block and start Codex through your own wrapper that exports
+the variable for that one process. Backups under `~/.config/agentsea/backups/` hold the original
+bytes of every file the CLI changed (mode `600`), including any secret that file already contained;
+`doctor` lists them, and you can delete a run once you no longer need to roll back to it.
+
 | Agent  | File                                               | Auth                        |
 | ------ | -------------------------------------------------- | --------------------------- |
 | claude | `claude mcp add-json -s user`, or `~/.claude.json` | `headersHelper`             |
@@ -43,6 +51,12 @@ Antigravity (`agy`) a stdio `bridge` that reads the token file for every request
   other byte (JSONC comments, other servers, TOML tables). It is idempotent, refuses an entry of the
   same name that points elsewhere unless `--replace` (exit 4), backs files up to
   `~/.config/agentsea/backups/<run>/` with a SHA-256 manifest, and restores them if verification fails.
+  If a write fails part-way (for example `claude mcp add-json`), every file already touched in that
+  run is restored, the backup run id is printed and the exit code is non-zero. In a Codex block only
+  `url`, `bearer_token_env_var` and the auth keys are rewritten: other keys such as
+  `startup_timeout_sec` and sub-tables such as `[mcp_servers.agentsea.env]` stay (header/auth
+  sub-tables `http_headers` and `env_http_headers` are dropped). `--dry-run` shows the diff with every
+  string value masked except the ones the CLI writes itself.
 - `sync` restores the canonical entry on every detected agent. `rollback [--last|--run ID]` and
   `backups list` work on the backup runs; a file changed since the run is reported, not overwritten.
 - `verify [--agent ..|--url U] [--transport http|stdio|both] [--repeat N] [--timeout 10s]` gets the
@@ -51,14 +65,21 @@ Antigravity (`agy`) a stdio `bridge` that reads the token file for every request
   JSON or SSE). It reports `initialize_ms`, `tools_list_ms` p50/max, tool count and schema bytes,
   checks that a request without a token gets `401` with `WWW-Authenticate`, and classifies failures
   as `auth_401`, `env_missing`, `tls`, `timeout`, `zero_tools`, `protocol_mismatch` or `unreachable`.
+  The URL in the agent's entry must equal `--url` (default gateway) or the token is not sent and the
+  result is `url_mismatch`; a probe without a token that fails at the network level is
+  `negative_probe_failed`, not `auth_not_enforced`.
 - `list` / `status` show every configured server as `agentsea`, `drift`, `folded`, `duplicate` or
   `local-only`, without URLs, headers or credential-shaped names.
 - `fold [--only a,b] [--resolve-env] --manage-token-stdin` moves remote HTTP servers found in the
   agents into the gateway with `POST /api/v1/connections/import/preview` then `/apply`, 20 per batch,
   deduplicated by URL. It needs a one-time `mcp:manage` token, never stored; `${VAR}` values are sent
-  only with `--resolve-env`; stdio servers stay local and untouched. Nothing is pruned.
+  only with `--resolve-env`; stdio servers stay local and untouched. Nothing is pruned. It previews
+  every batch and prints the result before it asks (`--yes` skips only the question), keeps
+  `type: "sse"` as it is, and `--dry-run` contacts nothing: it lists what would be imported.
 - `remote install|verify|doctor --ssh HOST [--as USER] [--docker-exec CONTAINER]` copies the script
-  to the target user's `~/.local/bin` and runs it there; the token travels on ssh stdin only.
+  to the target user's `~/.local/bin` and runs it there; the token travels on ssh stdin only
+  (from the stored token, `--token-stdin` or `--token-file`). `HOST`, `USER` and `CONTAINER` must
+  not start with `-`. `--dry-run` copies and runs nothing.
 
 ## Compared with `ak mcp` and `add-mcp`
 

@@ -88,7 +88,7 @@ const ui = { json: false };
 
 function redactText(text) {
   let out = String(text);
-  for (const secret of secrets) out = out.replaceAll(secret, '[REDACTED]');
+  for (const secret of secrets) if (secret) out = out.replaceAll(secret, '[REDACTED]');
   return out.replace(/(bearer\s+)[A-Za-z0-9._~+/=:-]{8,}/gi, '$1[REDACTED]');
 }
 
@@ -182,13 +182,20 @@ function atomicWrite(file, data, mode) {
   const tmp = `${target}.agentsea-${process.pid}-${randomBytes(4).toString('hex')}.tmp`;
   const fd = openSync(tmp, 'wx', fileMode);
   try {
-    writeSync(fd, data);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
+    try {
+      writeSync(fd, data);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    chmodSync(tmp, fileMode);
+    renameSync(tmp, target);
+  } catch (error) {
+    try {
+      unlinkSync(tmp);
+    } catch {}
+    throw error;
   }
-  chmodSync(tmp, fileMode);
-  renameSync(tmp, target);
 }
 
 function loadState() {
@@ -227,14 +234,13 @@ function validateToken(token) {
 }
 
 function readToken({ required = true } = {}) {
-  const text = readText(TOKEN_FILE);
-  if (text === undefined) {
+  const text = readText(TOKEN_FILE)?.trim();
+  if (!text) {
     if (required) throw new CliError(EXIT.notFound, 'No token stored; run: agentsea-mcp token set');
     return undefined;
   }
-  const token = text.trim();
-  secrets.add(token);
-  return token;
+  secrets.add(text);
+  return text;
 }
 
 function writeToken(token) {
@@ -384,9 +390,10 @@ function objectMembers(text, open) {
   return { list, close: i };
 }
 
+/** Comments and trailing commas removed outside strings; a leading BOM is dropped. */
 function stripJsonc(text) {
   let out = '';
-  let i = 0;
+  let i = text.charCodeAt(0) === 0xfeff ? 1 : 0;
   while (i < text.length) {
     const c = text[i];
     if (c === '"') {
@@ -397,12 +404,15 @@ function stripJsonc(text) {
       const end = skipWs(text, i);
       out += ' ';
       i = end;
+    } else if (c === ',' && /[}\]]/.test(text[skipWs(text, i + 1)] ?? '')) {
+      out += ' ';
+      i++;
     } else {
       out += c;
       i++;
     }
   }
-  return out.replace(/,(\s*[}\]])/g, '$1');
+  return out;
 }
 
 function parseJsonc(text) {
@@ -546,10 +556,44 @@ function tomlInlineTable(raw) {
 function tomlKeyValues(lines, table) {
   const out = {};
   for (let i = table.start + 1; i < table.end; i++) {
-    const match = /^\s*("(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)\s*=\s*(.*)$/.exec(lines[i]);
-    if (match) out[tomlString(match[1]) ?? match[1]] = match[2].replace(/\r$/, '');
+    const match = TOML_KEY.exec(lines[i].replace(/\r$/, ''));
+    if (match) out[tomlString(match[1]) ?? match[1]] = match[2];
   }
   return out;
+}
+
+const TOML_KEY = /^\s*("(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)\s*=\s*(.*)$/;
+
+/** Line extents `{key, start, end}` of every top-level key of a table, including multi-line values. */
+function tomlKeyExtents(lines, table) {
+  const extents = [];
+  let i = table.start + 1;
+  while (i < table.end) {
+    const match = TOML_KEY.exec(lines[i].replace(/\r$/, ''));
+    if (!match) {
+      i++;
+      continue;
+    }
+    let depth = 0;
+    let multi = null;
+    let j = i;
+    for (; j < table.end; j++) {
+      const line = lines[j];
+      if (multi) {
+        if (line.includes(multi)) multi = null;
+      } else {
+        for (const delim of ['"""', "'''"]) {
+          if ((line.split(delim).length - 1) % 2 === 1) multi = delim;
+        }
+        const code = tomlCode(line);
+        depth = Math.max(0, depth + (code.split('[').length - code.split(']').length));
+      }
+      if (!multi && depth === 0) break;
+    }
+    extents.push({ key: tomlString(match[1]) ?? match[1], start: i, end: Math.min(j + 1, table.end) });
+    i = Math.min(j + 1, table.end);
+  }
+  return extents;
 }
 
 /** Codex servers as `{name: {url, command, headers}}`, headers with `${VAR}` for env references. */
@@ -616,19 +660,45 @@ function tomlUpsertServer(text, name, block) {
     if (out.trim().length && !out.endsWith(`\n${cr}\n`) && !out.endsWith('\n\n')) out += `${cr}\n`;
     return `${out}${blockLines.join('\n')}\n`;
   }
+  // Only the keys that decide where the gateway is and how it authenticates are rewritten; the header,
+  // other keys (startup_timeout_sec, ...) and other sub-tables ([mcp_servers.NAME.env]) stay.
   // A table ends at its last key line: comments and blank lines before the next table stay put.
-  const ranges = ours.map((table) => {
+  const remove = new Set();
+  let insertAt;
+  let inserted = blockLines;
+  for (const table of ours) {
     let end = table.end;
     while (end > table.start + 1 && /^\s*(#.*)?\r?$/.test(lines[end - 1])) end--;
-    return [table.start, end];
-  });
+    if (table.path.length === 2) {
+      inserted = blockLines.slice(1);
+      const managed = tomlKeyExtents(lines, { start: table.start, end }).filter((e) => CODEX_MANAGED_KEYS.has(e.key));
+      for (const extent of managed) for (let n = extent.start; n < extent.end; n++) remove.add(n);
+      insertAt = managed.length ? managed[0].start : end;
+    } else if (CODEX_DROPPED_TABLES.has(table.path[2])) {
+      for (let n = table.start; n < end; n++) remove.add(n);
+    }
+  }
+  const main = ours.find((table) => table.path.length === 2);
+  if (!main) insertAt = ours[0].start;
   const out = [];
   lines.forEach((line, index) => {
-    if (index === ranges[0][0]) out.push(...blockLines);
-    if (!ranges.some(([start, end]) => index >= start && index < end)) out.push(line);
+    if (index === insertAt) out.push(...inserted);
+    if (!remove.has(index)) out.push(line);
   });
+  if (insertAt >= lines.length) out.push(...inserted);
   return out.join('\n');
 }
+
+const CODEX_MANAGED_KEYS = new Set([
+  'url',
+  'bearer_token_env_var',
+  'bearer_token',
+  'command',
+  'args',
+  'http_headers',
+  'env_http_headers',
+]);
+const CODEX_DROPPED_TABLES = new Set(['http_headers', 'env_http_headers']);
 
 function codexBlock(name, url) {
   const table = /^[A-Za-z0-9_-]+$/.test(name) ? name : JSON.stringify(name);
@@ -938,15 +1008,34 @@ function restoreRun(run, agents) {
   return { restored, conflicts };
 }
 
-function lineDiff(file, before, after) {
+/** The strings the CLI itself writes, which are safe to show in a diff. */
+function canonicalStrings(ctx) {
+  const keep = new Set([ctx.url, ctx.name, ENV_VAR, 'Authorization']);
+  const walk = (value) => {
+    if (typeof value === 'string') keep.add(value);
+    else if (value && typeof value === 'object') Object.values(value).forEach(walk);
+  };
+  for (const spec of Object.values(AGENTS)) if (spec.entry) walk(spec.entry(ctx.url));
+  return keep;
+}
+
+/** Keep keys, mask every other string value: a diff may show what changes, never a user's secret. */
+function maskLine(line, keep) {
+  return line.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, (match, offset) => {
+    if (keep.has(match.slice(1, -1)) || /^\s*[:=]/.test(line.slice(offset + match.length))) return match;
+    return `${match[0]}[masked]${match[0]}`;
+  });
+}
+
+function lineDiff(file, before, after, keep) {
   const a = (before ?? '').split('\n');
   const b = after.split('\n');
   let p = 0;
   while (p < a.length && p < b.length && a[p] === b[p]) p++;
   let s = 0;
   while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
-  const removed = a.slice(p, a.length - s).map((line) => `-${line}`);
-  const added = b.slice(p, b.length - s).map((line) => `+${line}`);
+  const removed = a.slice(p, a.length - s).map((line) => `-${maskLine(line, keep)}`);
+  const added = b.slice(p, b.length - s).map((line) => `+${maskLine(line, keep)}`);
   const header = [`--- ${tilde(file)}${before === undefined ? ' (new file)' : ''}`, `+++ ${tilde(file)}`];
   return redactText(
     [...header, `@@ -${p + 1},${removed.length} +${p + 1},${added.length} @@`, ...removed, ...added].join('\n'),
@@ -1052,7 +1141,9 @@ function urlFrom(values) {
 
 function contextFrom(values) {
   const name = values.name ?? 'agentsea';
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) throw new CliError(EXIT.usage, '--name must match [A-Za-z0-9_-]{1,64}');
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/.test(name)) {
+    throw new CliError(EXIT.usage, '--name must match [A-Za-z0-9_-]{1,64} and not start with "-"');
+  }
   if ((values.scope ?? 'user') !== 'user') throw new CliError(EXIT.usage, 'Only --scope user is supported');
   return { url: urlFrom(values), name, replace: Boolean(values.replace) };
 }
@@ -1089,7 +1180,7 @@ async function cmdInstall(values, { sync = false } = {}) {
   if (conflicts.length) return { ...result, exitCode: EXIT.conflict };
   if (values['dry-run']) {
     result.diff = plans.flatMap((plan) =>
-      plan.files.map((change) => lineDiff(change.path, change.before, change.after)),
+      plan.files.map((change) => lineDiff(change.path, change.before, change.after, canonicalStrings(ctx))),
     );
     for (const diff of result.diff) say(diff);
     return { ...result, exitCode: EXIT.ok };
@@ -1102,7 +1193,22 @@ async function cmdInstall(values, { sync = false } = {}) {
   if (changing.length) {
     run = newRun(sync ? 'sync' : 'install');
     result.run = run.id;
-    for (const plan of changing) applyPlan(plan, run, ctx);
+    try {
+      for (const plan of changing) applyPlan(plan, run, ctx);
+    } catch (error) {
+      let outcome = '';
+      try {
+        const rollback = restoreRun(run);
+        outcome = `restored ${rollback.restored.length} file(s)${rollback.conflicts.length ? `, ${rollback.conflicts.length} changed since and left alone` : ''}`;
+      } catch (restoreError) {
+        outcome = `restore failed (${restoreError.message}); run: agentsea-mcp rollback --run ${run.id}`;
+      }
+      const message = error instanceof CliError ? error.message : `Unexpected error: ${error?.message ?? error}`;
+      throw new CliError(
+        error instanceof CliError ? error.code : EXIT.error,
+        `${message}; ${outcome}; backup run ${run.id}`,
+      );
+    }
   }
   if (values['no-verify']) return { ...result, exitCode: EXIT.ok };
   const options = verifyOptions(values);
@@ -1238,6 +1344,7 @@ function httpTransport(url, headers, timeoutMs) {
       await fetch(url, {
         method: 'DELETE',
         headers: { ...headers, 'mcp-session-id': session.id },
+        redirect: 'error',
         signal: AbortSignal.timeout(timeoutMs),
       })
         .then((response) => response.body?.cancel())
@@ -1409,6 +1516,21 @@ async function negativeCheck(url, timeoutMs) {
   }
 }
 
+/** Why a negative probe failed: a network error says nothing about auth, only an answer does. */
+function negativeFailure(negative) {
+  if (negative.ok) return undefined;
+  if (negative.error) {
+    return {
+      class: 'negative_probe_failed',
+      message: `the request without a token could not be completed (${negative.error}); auth enforcement is unknown`,
+    };
+  }
+  return {
+    class: 'auth_not_enforced',
+    message: 'a request without a token was not refused with 401 and a challenge',
+  };
+}
+
 // ---------------------------------------------------------------------------------------------
 // Verify: obtain auth exactly as the agent would
 
@@ -1521,9 +1643,17 @@ async function verifyAgent(agent, ctx, options) {
     report.error = { class: classify(error), message: redactText(error.message) };
     return report;
   }
-  const url = auth.mode === 'http' ? auth.url : (entryUrl({ args: auth.args }) ?? ctx.url);
+  const configured = auth.mode === 'http' ? auth.url : entryUrl({ args: auth.args });
+  const url = configured ?? ctx.url;
   report.transport = auth.mode;
   report.url = displayUrl(url);
+  if ((auth.mode === 'http' || configured !== undefined) && normUrl(configured ?? '') !== normUrl(ctx.url)) {
+    report.error = {
+      class: 'url_mismatch',
+      message: `${agent} "${safeName(ctx.name)}" points at ${hostOf(configured ?? '') ?? 'no valid URL'}, not ${hostOf(ctx.url)}; the token was not sent (pass --url to verify another gateway)`,
+    };
+    return report;
+  }
   report.results = await runTransports(auth, url, options);
   const failures = Object.values(report.results).filter((item) => !item.ok);
   Object.assign(report, Object.values(report.results)[0]);
@@ -1533,10 +1663,7 @@ async function verifyAgent(agent, ctx, options) {
     report.negative = await negativeCheck(url, options.timeoutMs);
     if (!report.negative.ok && report.ok) {
       report.ok = false;
-      report.error = {
-        class: 'auth_not_enforced',
-        message: 'a request without a token was not refused with 401 and a challenge',
-      };
+      report.error = negativeFailure(report.negative);
     }
   }
   return report;
@@ -1575,10 +1702,7 @@ async function cmdVerify(values) {
     report.negative = await negativeCheck(ctx.url, options.timeoutMs);
     if (report.ok && !report.negative.ok) {
       report.ok = false;
-      report.error = {
-        class: 'auth_not_enforced',
-        message: 'a request without a token was not refused with 401 and a challenge',
-      };
+      report.error = negativeFailure(report.negative);
     }
     reports.push(report);
   } else {
@@ -1748,7 +1872,7 @@ async function cmdFold(values) {
     let name = item.name;
     for (let n = 2; usedNames.has(name); n++) name = `${item.name}-${item.agents[0]}${n > 2 ? `-${n}` : ''}`;
     usedNames.add(name);
-    const record = { name: safeName(name), agents: item.agents, url: displayUrl(server.url), key };
+    const record = { name: safeName(name), source: name, agents: item.agents, url: displayUrl(server.url), key };
     if (
       typeof server.entry?.headersHelper === 'string' ||
       Object.values(server.headers ?? {}).some((v) => String(v).startsWith('!'))
@@ -1768,22 +1892,28 @@ async function cmdFold(values) {
       results.push({ ...record, action: 'skip', reason });
       continue;
     }
-    entries[name] = { type: 'http', url: url.value, ...(Object.keys(headers).length ? { headers } : {}) };
+    entries[name] = {
+      type: server.entry?.type === 'sse' ? 'sse' : 'http',
+      url: url.value,
+      ...(Object.keys(headers).length ? { headers } : {}),
+    };
     results.push({ ...record, action: 'pending' });
   }
   const names = Object.keys(entries);
-  const result = { command: 'fold', dryRun: Boolean(values['dry-run']), items: [], local };
-  if (names.length) {
+  const dryRun = Boolean(values['dry-run']);
+  const result = { command: 'fold', dryRun, items: [], local };
+  if (names.length && dryRun) {
+    // A dry run sends nothing anywhere, not even the preview: it lists what would be imported.
+    for (const record of results) if (record.action === 'pending') record.action = 'would-import';
+  } else if (names.length) {
     let manageToken;
     if (values['manage-token-stdin']) manageToken = (await readStdinAll()).trim();
     else manageToken = (await promptHidden('AgentSea management token (mcp:manage, not stored): ')).trim();
     validateToken(manageToken);
     secrets.add(manageToken);
-    const phase = values['dry-run'] ? 'preview' : 'apply';
-    if (phase === 'apply') {
-      await confirm(values, `Import ${names.length} server(s) into the gateway?`);
-    }
+    // Preview every batch first and show it; only then ask, and import what the preview says is new.
     const answered = new Map();
+    const batches = [];
     for (let i = 0; i < names.length; i += BATCH) {
       const batch = names.slice(i, i + BATCH);
       const config = { mcpServers: Object.fromEntries(batch.map((name) => [name, entries[name]])) };
@@ -1794,39 +1924,54 @@ async function cmdFold(values) {
         { config },
         options.timeoutMs,
       );
-      let items = preview.items ?? [];
-      if (phase === 'apply') {
-        const creatable = items.filter((item) => item.action === 'create').map((item) => item.source);
-        if (creatable.length) {
-          const applied = await apiPost(
-            ctx.url,
-            '/api/v1/connections/import/apply',
-            manageToken,
-            { config, only: creatable },
-            options.timeoutMs,
-          );
-          const byName = new Map((applied.items ?? []).map((item) => [item.source, item]));
-          items = items.map((item) => byName.get(item.source) ?? item);
-        }
+      batches.push({ config, items: preview.items ?? [] });
+    }
+    result.preview = batches.flatMap((batch) =>
+      batch.items.map((item) => ({
+        name: safeName(String(item.source)),
+        action: item.action,
+        ...(item.reason ? { reason: safeName(String(item.reason)) } : {}),
+      })),
+    );
+    for (const item of result.preview)
+      say(`preview  ${item.action.padEnd(8)} ${item.name}${item.reason ? ` ${item.reason}` : ''}`);
+    const creatable = batches.reduce(
+      (sum, batch) => sum + batch.items.filter((item) => item.action === 'create').length,
+      0,
+    );
+    if (creatable) await confirm(values, `Import ${creatable} server(s) into the gateway?`);
+    for (const { config, items: previewed } of batches) {
+      let items = previewed;
+      const only = items.filter((item) => item.action === 'create').map((item) => item.source);
+      if (only.length) {
+        const applied = await apiPost(
+          ctx.url,
+          '/api/v1/connections/import/apply',
+          manageToken,
+          { config, only },
+          options.timeoutMs,
+        );
+        const byName = new Map((applied.items ?? []).map((item) => [item.source, item]));
+        items = items.map((item) => byName.get(item.source) ?? item);
       }
       for (const item of items) answered.set(item.source, item);
     }
     const state = loadState();
     for (const record of results) {
       if (record.action !== 'pending') continue;
-      const item = answered.get(record.name);
+      const item = answered.get(record.source);
       record.action = item?.action ?? 'refuse';
       if (item?.reason) record.reason = item.reason;
       if (item?.message) record.message = redactText(item.message);
       if (item?.id) record.id = item.id;
-      if (phase === 'apply' && item?.action === 'create' && item.id) {
+      if (item?.action === 'create' && item.id) {
         const hash = sha256(record.key);
         if (!state.folded.includes(hash)) state.folded.push(hash);
       }
     }
-    if (phase === 'apply') saveState(state);
+    saveState(state);
   }
-  result.items = results.map(({ key, ...rest }) => rest);
+  result.items = results.map(({ key, source, ...rest }) => rest);
   for (const item of result.items)
     say(`${item.action.padEnd(8)} ${item.name} (${item.agents.join(', ')})${item.reason ? ` ${item.reason}` : ''}`);
   for (const item of local) say(`local    ${item.name} (${item.agents.join(', ')}) stdio, untouched`);
@@ -2174,6 +2319,8 @@ async function cmdBridge(values) {
 function runChild(command, args, input) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    // The far end may exit before reading its input (EPIPE); its exit status says what happened.
+    child.stdin.on('error', () => {});
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', (chunk) => {
@@ -2194,23 +2341,41 @@ async function cmdRemote(sub, values) {
   const host = values.ssh;
   const as = values.as;
   const container = values['docker-exec'];
-  if (!host || !/^[\w.@-]+$/.test(host)) throw new CliError(EXIT.usage, '--ssh HOST is required');
+  if (!host || !/^[A-Za-z0-9_][\w.@-]*$/.test(host)) throw new CliError(EXIT.usage, '--ssh HOST is required');
   if (as !== undefined && !/^[a-z_][\w-]*$/.test(as)) throw new CliError(EXIT.usage, '--as must be a user name');
-  if (container !== undefined && !/^[\w.-]+$/.test(container))
+  if (container !== undefined && !/^[A-Za-z0-9_][\w.-]*$/.test(container))
     throw new CliError(EXIT.usage, '--docker-exec must be a container name');
   const ctx = contextFrom(values);
+  if (values['dry-run']) {
+    say(`${host}: remote ${sub} --dry-run: nothing copied, nothing run`);
+    return {
+      command: `remote ${sub}`,
+      host,
+      as: as ?? null,
+      container: container ?? null,
+      dryRun: true,
+      exitCode: EXIT.ok,
+    };
+  }
   const wrap = (command) => {
-    if (container) return `docker exec -i ${as ? `-u ${as} ` : ''}${container} sh -c ${shQuote(command)}`;
-    if (as) return `sudo -u ${as} -H sh -c ${shQuote(command)}`;
+    if (container) return `docker exec -i ${as ? `-u ${as} ` : ''}-- ${container} sh -c ${shQuote(command)}`;
+    if (as) return `sudo -u ${as} -H -- sh -c ${shQuote(command)}`;
     return `sh -c ${shQuote(command)}`;
   };
-  const ssh = (command, input) => runChild('ssh', ['-o', 'BatchMode=yes', host, wrap(command)], input);
+  const ssh = (command, input) => runChild('ssh', ['-o', 'BatchMode=yes', '--', host, wrap(command)], input);
   const remoteScript = '"$HOME/.local/bin/agentsea-mcp.mjs"';
   // 1. The script, into the target user's ~/.local/bin.
   if (!as && !container) {
     const made = await ssh('mkdir -p "$HOME/.local/bin"');
     if (made.status !== 0) throw new CliError(EXIT.error, `ssh ${host} failed: ${redactText(made.stderr.trim())}`);
-    const copied = await runChild('scp', ['-q', '-o', 'BatchMode=yes', SELF, `${host}:.local/bin/agentsea-mcp.mjs`]);
+    const copied = await runChild('scp', [
+      '-q',
+      '-o',
+      'BatchMode=yes',
+      '--',
+      SELF,
+      `${host}:.local/bin/agentsea-mcp.mjs`,
+    ]);
     if (copied.status !== 0)
       throw new CliError(EXIT.error, `scp to ${host} failed: ${redactText(copied.stderr.trim())}`);
   } else {
@@ -2226,8 +2391,7 @@ async function cmdRemote(sub, values) {
     args.push('--yes', '--token-stdin');
     if (values.replace) args.push('--replace');
     if (values['no-verify']) args.push('--no-verify');
-    if (values['dry-run']) args.push('--dry-run');
-    input = `${values['token-stdin'] ? await obtainToken(values) : readToken()}\n`;
+    input = `${values['token-stdin'] || values['token-file'] ? await obtainToken(values) : readToken()}\n`;
   }
   const ran = await ssh(`umask 077; exec node ${remoteScript} ${args.map(shQuote).join(' ')}`, input);
   let remote;

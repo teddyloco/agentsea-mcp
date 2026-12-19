@@ -53,7 +53,9 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function startFake(options: { token?: string; sse?: boolean } = {}): Promise<Fake> {
+async function startFake(
+  options: { token?: string; sse?: boolean; deleteRedirect?: string; dropAnonymous?: boolean } = {},
+): Promise<Fake> {
   const fake = {
     url: '',
     token: options.token ?? randomBytes(24).toString('hex'),
@@ -103,8 +105,16 @@ async function startFake(options: { token?: string; sse?: boolean } = {}): Promi
       res.writeHead(404).end();
       return;
     }
+    if (req.method === 'DELETE' && options.deleteRedirect) {
+      res.writeHead(307, { location: options.deleteRedirect }).end();
+      return;
+    }
     if (req.method !== 'POST') {
       res.writeHead(req.method === 'DELETE' ? 200 : 405).end();
+      return;
+    }
+    if (options.dropAnonymous && !req.headers.authorization) {
+      req.socket.destroy();
       return;
     }
     if (req.headers.authorization !== `Bearer ${fake.token}`) {
@@ -352,7 +362,7 @@ describe('agentsea-mcp CLI', () => {
       });
       // TOML: only the [mcp_servers.agentsea] block changed.
       expect(readFileSync(files.codex, 'utf8')).toBe(
-        `${CODEX_HEAD}[mcp_servers.agentsea]\nurl = "${fake.url}"\nbearer_token_env_var = "AGENTSEA_MCP_TOKEN"${CODEX_TAIL}`,
+        `${CODEX_HEAD}[mcp_servers.agentsea] # old entry\nurl = "${fake.url}"\nbearer_token_env_var = "AGENTSEA_MCP_TOKEN"\nstartup_timeout_sec = 20${CODEX_TAIL}`,
       );
       const zshenv = readFileSync(join(home, '.zshenv'), 'utf8');
       expect(zshenv).toContain('export AGENTSEA_MCP_TOKEN=');
@@ -408,7 +418,7 @@ describe('agentsea-mcp CLI', () => {
       expect(snapshot(home)).toEqual(before);
       const diff = json(dry).diff.join('\n');
       expect(diff).toContain('+bearer_token_env_var = "AGENTSEA_MCP_TOKEN"');
-      expect(diff).toContain('-url = "https://other.example.com/mcp"');
+      expect(diff).toContain('-url = "[masked]"');
       expect(dry.stdout).not.toContain(fake.token);
 
       const replaced = await run(home, [
@@ -561,8 +571,9 @@ describe('agentsea-mcp CLI', () => {
         fake.manageToken,
       );
       expect(dry.code, dry.stdout + dry.stderr).toBe(0);
-      expect(fake.imports.every((call) => call.path.endsWith('/preview'))).toBe(true);
-      fake.imports.length = 0;
+      // A dry run sends nothing to the gateway, not even a preview.
+      expect(fake.imports).toHaveLength(0);
+      expect(json(dry).items.filter((item: { action: string }) => item.action === 'would-import')).toHaveLength(25);
       const docsToken = randomBytes(16).toString('hex');
 
       const folded = await run(
@@ -681,6 +692,390 @@ describe('agentsea-mcp CLI', () => {
       expect(JSON.parse(readFileSync(join(remoteHome, '.omp/agent/mcp.json'), 'utf8')).mcpServers.agentsea.url).toBe(
         fake.url,
       );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'reads and rewrites a CRLF config.toml: no false conflict, verify finds the URL, line endings kept',
+    async () => {
+      const home = makeHome();
+      write(home, '.profile', '# login profile\n');
+      await run(home, ['token', 'set', '--token-stdin'], fake.token);
+      const crlf = (text: string) => text.replaceAll('\n', '\r\n');
+      const canonical = crlf(
+        `model = "gpt-5"\n\n[mcp_servers.agentsea]\nurl = "${fake.url}"\nbearer_token_env_var = "AGENTSEA_MCP_TOKEN"\n\n[mcp_servers.docs]\nurl = "https://docs.example.com/mcp"\n`,
+      );
+      const file = write(home, '.codex/config.toml', canonical);
+      const same = await run(home, ['install', '--agent', 'codex', '--url', fake.url, '--yes', '--json']);
+      expect(same.code, same.stdout + same.stderr).toBe(0);
+      expect(json(same).verify[0]).toMatchObject({ ok: true, tools: 2 });
+      expect(readFileSync(file, 'utf8')).toBe(canonical);
+      const verified = await run(home, ['verify', '--agent', 'codex', '--url', fake.url, '--json']);
+      expect(verified.code, verified.stdout).toBe(0);
+      expect(json(verified).reports[0].error).toBeUndefined();
+      const folded = await run(home, ['fold', '--agent', 'codex', '--url', fake.url, '--dry-run', '--json']);
+      expect(json(folded).items).toMatchObject([{ name: 'docs', url: 'https://docs.example.com/mcp' }]);
+
+      // Replacing an entry in a CRLF file keeps every line ending CRLF.
+      write(home, '.codex/config.toml', canonical.replace(fake.url, 'https://other.example.com/mcp'));
+      const replaced = await run(home, [
+        'install',
+        '--agent',
+        'codex',
+        '--url',
+        fake.url,
+        '--replace',
+        '--yes',
+        '--no-verify',
+      ]);
+      expect(replaced.code, replaced.stdout + replaced.stderr).toBe(0);
+      const text = readFileSync(file, 'utf8');
+      expect(text).toBe(canonical);
+      expect(/(?<!\r)\n/.test(text)).toBe(false);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'restores every touched file, prints the run id and exits non-zero when a write fails part-way',
+    async () => {
+      const home = makeHome();
+      const files = fixtures(home, 'https://other.example.com/mcp');
+      write(
+        home,
+        '.claude.json',
+        `${JSON.stringify({ mcpServers: { agentsea: { type: 'http', url: 'https://other.example.com/mcp' } } })}\n`,
+      );
+      await run(home, ['token', 'set', '--token-stdin'], fake.token);
+      // A claude CLI that removes the entry (as the real one does) and then fails to add it back.
+      write(
+        home,
+        'bin/claude',
+        `#!/bin/sh\nif [ "$2" = remove ]; then echo '{}' > "$HOME/.claude.json"; exit 0; fi\nexit 1\n`,
+      );
+      chmodSync(join(home, 'bin/claude'), 0o755);
+      const before = snapshot(home);
+      const failed = await run(home, [
+        'install',
+        '--agent',
+        'codex,claude',
+        '--url',
+        fake.url,
+        '--replace',
+        '--yes',
+        '--json',
+      ]);
+      expect(failed.code).toBe(1);
+      const error = json(failed).error as string;
+      expect(error).toContain('claude mcp add-json failed');
+      const runId = /backup run (\S+)$/.exec(error)?.[1];
+      expect(runId).toMatch(/^\d{8}T\d+Z-[0-9a-f]{4}$/);
+      expect(readFileSync(files.codex, 'utf8')).toBe(before.get(files.codex));
+      expect(readFileSync(join(home, '.claude.json'), 'utf8')).toBe(before.get(join(home, '.claude.json')));
+      expect(existsSync(join(home, '.zshenv'))).toBe(false);
+      const backups = json(await run(home, ['backups', 'list', '--json']));
+      expect(backups.runs.map((r: { id: string }) => r.id)).toContain(runId);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'masks secret values in dry-run diffs, text and --json, keeping keys and the CLI own strings',
+    async () => {
+      const home = makeHome();
+      const hostile = `{
+  "mcpServers": {
+    "agentsea": {
+      "type": "http",
+      "url": "https://other.example.com/mcp",
+      "headers": { "X-Api-Key": "ak_live_HOSTILE0123456789abcd", "Authorization": "Bearer hostile-bearer-0123456789" },
+      "env": { "API_KEY": "ak_live_ENVHOSTILE0123456789" },
+      "args": ["--secret=ak_live_ARGHOSTILE0123456789"]
+    }
+  }
+}
+`;
+      write(home, '.omp/agent/mcp.json', hostile);
+      write(
+        home,
+        '.codex/config.toml',
+        `[mcp_servers.agentsea]\nurl = "https://other.example.com/mcp"\nhttp_headers = { "X-Api-Key" = "ak_live_TOMLHOSTILE0123456789" }\n`,
+      );
+      for (const flags of [['--json'], []]) {
+        const dry = await run(home, [
+          'install',
+          '--agent',
+          'omp,codex',
+          '--url',
+          fake.url,
+          '--replace',
+          '--dry-run',
+          ...flags,
+        ]);
+        expect(dry.code, dry.stdout + dry.stderr).toBe(0);
+        for (const leak of ['HOSTILE', 'hostile-bearer']) expect(dry.stdout + dry.stderr).not.toContain(leak);
+        expect(dry.stdout).toContain('X-Api-Key');
+        expect(dry.stdout).toContain('[masked]');
+        expect(dry.stdout).toContain(fake.url);
+      }
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'keeps unknown keys and sub-tables of a Codex server block and drops only its old auth tables',
+    async () => {
+      const home = makeHome();
+      await run(home, ['token', 'set', '--token-stdin'], fake.token);
+      const file = write(
+        home,
+        '.codex/config.toml',
+        `[mcp_servers.agentsea]\nurl = "https://other.example.com/mcp"\nstartup_timeout_sec = 20\nargs = [\n  "a",\n  "b",\n]\ntool_timeout_sec = 5\n\n[mcp_servers.agentsea.env]\nFOO = "bar"\n\n[mcp_servers.agentsea.http_headers]\nX-Api-Key = "old"\n\n[other]\nx = 1\n`,
+      );
+      const run1 = await run(home, [
+        'install',
+        '--agent',
+        'codex',
+        '--url',
+        fake.url,
+        '--replace',
+        '--yes',
+        '--no-verify',
+      ]);
+      expect(run1.code, run1.stdout + run1.stderr).toBe(0);
+      expect(readFileSync(file, 'utf8')).toBe(
+        `[mcp_servers.agentsea]\nurl = "${fake.url}"\nbearer_token_env_var = "AGENTSEA_MCP_TOKEN"\nstartup_timeout_sec = 20\ntool_timeout_sec = 5\n\n[mcp_servers.agentsea.env]\nFOO = "bar"\n\n\n[other]\nx = 1\n`,
+      );
+      const again = await run(home, [
+        'install',
+        '--agent',
+        'codex',
+        '--url',
+        fake.url,
+        '--yes',
+        '--no-verify',
+        '--dry-run',
+        '--json',
+      ]);
+      expect(json(again).agents[0].files).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'edits JSONC with a BOM and strings that contain ",}" without touching them',
+    async () => {
+      const home = makeHome();
+      await run(home, ['token', 'set', '--token-stdin'], fake.token);
+      const original = `\uFEFF{\n  // mine\n  "mcpServers": {\n    "x": { "command": "echo", "args": ["a,}b", "c,]d"], },\n  },\n}\n`;
+      const file = write(home, '.omp/agent/mcp.json', original);
+      const out = await run(home, ['install', '--agent', 'omp', '--url', fake.url, '--yes', '--no-verify', '--json']);
+      expect(out.code, out.stdout + out.stderr).toBe(0);
+      const text = readFileSync(file, 'utf8');
+      expect(text.startsWith('\uFEFF')).toBe(true);
+      expect(text).toContain('"args": ["a,}b", "c,]d"]');
+      expect(text).toContain('// mine');
+      expect(text).toContain('"agentsea"');
+      const listed = json(await run(home, ['list', '--url', fake.url, '--json']));
+      expect(listed.servers.map((s: { name: string }) => s.name)).toEqual(expect.arrayContaining(['x', 'agentsea']));
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'verify refuses to send the token to a URL that is not the gateway URL',
+    async () => {
+      const home = makeHome();
+      const hits: string[] = [];
+      const other = createServer((req, res) => {
+        hits.push(`${req.method} ${req.headers.authorization ?? ''}`);
+        res.writeHead(401).end();
+      });
+      await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+      const otherUrl = `http://127.0.0.1:${(other.address() as AddressInfo).port}/mcp`;
+      try {
+        await run(home, ['token', 'set', '--token-stdin'], fake.token);
+        write(
+          home,
+          '.omp/agent/mcp.json',
+          JSON.stringify({
+            mcpServers: {
+              agentsea: { type: 'http', url: otherUrl, headers: { Authorization: `Bearer ${fake.token}` } },
+            },
+          }),
+        );
+        const verified = await run(home, ['verify', '--agent', 'omp', '--url', fake.url, '--json']);
+        expect(verified.code).toBe(3);
+        expect(json(verified).reports.map((r: { error: { class: string } }) => r.error.class)).toEqual([
+          'url_mismatch',
+        ]);
+        expect(hits).toEqual([]);
+      } finally {
+        await new Promise<void>((resolve) => other.close(() => resolve()));
+      }
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'does not follow a redirect on the session DELETE, and a failed negative probe is not auth_not_enforced',
+    async () => {
+      const home = makeHome();
+      const hits: string[] = [];
+      const sink = createServer((req, res) => {
+        hits.push(`${req.method} ${req.url}`);
+        res.writeHead(200).end();
+      });
+      await new Promise<void>((resolve) => sink.listen(0, '127.0.0.1', resolve));
+      const sinkUrl = `http://127.0.0.1:${(sink.address() as AddressInfo).port}/leak`;
+      const redirecting = await startFake({ deleteRedirect: sinkUrl });
+      const dropping = await startFake({ dropAnonymous: true });
+      try {
+        await run(home, ['token', 'set', '--token-stdin'], redirecting.token);
+        const first = await run(home, ['verify', '--url', redirecting.url, '--json']);
+        expect(first.code, first.stdout).toBe(0);
+        expect(hits).toEqual([]);
+
+        await run(home, ['token', 'set', '--token-stdin'], dropping.token);
+        const second = await run(home, ['verify', '--url', dropping.url, '--json']);
+        expect(second.code).toBe(3);
+        expect(json(second).reports[0].error.class).toBe('negative_probe_failed');
+      } finally {
+        await redirecting.close();
+        await dropping.close();
+        await new Promise<void>((resolve) => sink.close(() => resolve()));
+      }
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'fold previews before it asks, shows the preview with --yes, keeps sse and unprintable names, and dry-run sends nothing',
+    async () => {
+      const home = makeHome();
+      const odd = 'sk-live-0123456789abcdefghij';
+      write(
+        home,
+        '.cursor/mcp.json',
+        JSON.stringify({ mcpServers: { [odd]: { type: 'sse', url: 'https://odd.example.com/sse' } } }),
+      );
+      fake.imports.length = 0;
+      const dry = await run(
+        home,
+        ['fold', '--agent', 'cursor', '--url', fake.url, '--dry-run', '--manage-token-stdin', '--json'],
+        fake.manageToken,
+      );
+      expect(dry.code, dry.stdout + dry.stderr).toBe(0);
+      expect(fake.imports).toHaveLength(0);
+
+      // No --yes and no terminal: the preview went out and was printed, the question failed, nothing applied.
+      const asked = await run(
+        home,
+        ['fold', '--agent', 'cursor', '--url', fake.url, '--manage-token-stdin'],
+        fake.manageToken,
+      );
+      expect(asked.code).toBe(2);
+      expect(asked.stdout).toContain('preview');
+      expect(fake.imports.map((call) => call.path.split('/').pop())).toEqual(['preview']);
+      expect(asked.stdout + asked.stderr).not.toContain(odd);
+
+      fake.imports.length = 0;
+      const yes = await run(
+        home,
+        ['fold', '--agent', 'cursor', '--url', fake.url, '--yes', '--manage-token-stdin'],
+        fake.manageToken,
+      );
+      expect(yes.code, yes.stdout + yes.stderr).toBe(0);
+      expect(yes.stdout).toContain('preview');
+      expect(yes.stdout).toContain('create');
+      expect(yes.stdout).not.toContain(odd);
+      expect(fake.imports.map((call) => call.path.split('/').pop())).toEqual(['preview', 'apply']);
+      const sent = Object.values(fake.imports[0]?.body.config.mcpServers ?? {})[0] as { type: string };
+      expect(sent.type).toBe('sse');
+      const result = json(
+        await run(
+          home,
+          ['fold', '--agent', 'cursor', '--url', fake.url, '--yes', '--manage-token-stdin', '--json'],
+          fake.manageToken,
+        ),
+      );
+      expect(result.items[0]).toMatchObject({ name: '[redacted]', action: 'create' });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'remote rejects option-looking values, never touches the host on --dry-run, honors --token-file and survives EPIPE',
+    async () => {
+      const home = makeHome();
+      const remoteHome = makeHome();
+      const log = join(home, 'child-argv.log');
+      write(remoteHome, '.omp/agent/mcp.json', '{}\n');
+      write(
+        home,
+        'bin/ssh',
+        `#!/bin/sh\nprintf 'ssh %s\\n' "$@" >> '${log}'\nfor last; do :; done\nif [ -n "$FAIL_FAST" ]; then exit 9; fi\nHOME='${remoteHome}' PATH='${join(remoteHome, 'bin')}:/usr/bin:/bin' exec /bin/sh -c "$last"\n`,
+      );
+      write(
+        home,
+        'bin/scp',
+        `#!/bin/sh\nprintf 'scp %s\\n' "$@" >> '${log}'\nfor last; do :; done\nfor a; do case "$a" in -*|BatchMode=yes) ;; *) src="$a"; break;; esac; done\ncp "$src" '${remoteHome}'/"\${last#*:}"\n`,
+      );
+      chmodSync(join(home, 'bin/ssh'), 0o755);
+      chmodSync(join(home, 'bin/scp'), 0o755);
+      await run(home, ['token', 'set', '--token-stdin'], fake.token);
+
+      for (const bad of [
+        ['--ssh=-V'],
+        ['--ssh', 'box', '--docker-exec=--privileged'],
+        ['--ssh', 'box', '--as', '-x'],
+        ['--ssh', 'box', '--name', '-x'],
+      ]) {
+        const refused = await run(home, ['remote', 'verify', ...bad, '--url', fake.url]);
+        expect(refused.code, bad.join(' ')).toBe(2);
+      }
+      expect(existsSync(log)).toBe(false);
+
+      const dry = await run(home, ['remote', 'install', '--ssh', 'box', '--url', fake.url, '--dry-run', '--json']);
+      expect(dry.code, dry.stdout + dry.stderr).toBe(0);
+      expect(json(dry).dryRun).toBe(true);
+      expect(existsSync(log)).toBe(false);
+      expect(existsSync(join(remoteHome, '.local'))).toBe(false);
+
+      // --token-file: the token comes from that file, not the local store.
+      const other = makeHome();
+      const tokenFile = write(other, 'pat.txt', `${fake.token}\n`);
+      const installed = await run(
+        other,
+        ['remote', 'install', '--ssh', 'box', '--agent', 'omp', '--url', fake.url, '--token-file', tokenFile, '--json'],
+        '',
+        { PATH: `${join(home, 'bin')}:/usr/bin:/bin` },
+      );
+      expect(installed.code, installed.stdout + installed.stderr).toBe(0);
+      expect(readFileSync(join(remoteHome, '.config', 'agentsea', 'token'), 'utf8').trim()).toBe(fake.token);
+      expect(readFileSync(log, 'utf8')).toMatch(/^ssh --$/m);
+      expect(readFileSync(log, 'utf8')).not.toContain(fake.token);
+
+      // The far end exits without reading the script: a clean error, not an unhandled EPIPE.
+      const epipe = await run(home, ['remote', 'verify', '--ssh', 'box', '--as', 'bob', '--url', fake.url], '', {
+        FAIL_FAST: '1',
+      });
+      expect(epipe.code).toBe(1);
+      expect(epipe.stderr).toContain('copy to box failed');
+      expect(epipe.stderr).not.toContain('node:events');
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'treats an empty token file as no token, without corrupting the error text',
+    async () => {
+      const home = makeHome();
+      write(home, '.config/agentsea/token', '\n');
+      const missing = await run(home, ['verify', '--url', fake.url]);
+      expect(missing.code).toBe(5);
+      expect(missing.stderr).toBe('agentsea-mcp: No token stored; run: agentsea-mcp token set\n');
     },
     TIMEOUT,
   );
