@@ -13,6 +13,7 @@ import type { Principal } from '../src/auth/verifier.js';
 import { purgeExpiredGatewayData, resolveDiagnosticRetentionDays } from '../src/modules/gateway/index.js';
 import { openNodeSqlite } from '../src/store/node-sqlite.js';
 import { batchChanges, ensureSchema, type SqlDatabase } from '../src/store/sql.js';
+import { perfBudget } from './perf-budget.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.UTC(2026, 11, 6);
@@ -242,17 +243,24 @@ describe('audit text scrubbing cost', () => {
     const longer = value.repeat(8);
     // The fastest single call: a preempted or throttled call only ever adds time, and a call this
     // short is unpreempted often enough in a few dozen tries, where a batch of calls rarely is.
-    const fastestCall = (text: string, calls: number): number => {
-      scrubAuditText(text);
+    // The tries stop once their total passes `deadlineMs`, so a regressed pattern fails fast.
+    const fastestCall = (text: string, calls: number, deadlineMs: number): number => {
       let fastest = Number.POSITIVE_INFINITY;
-      for (let call = 0; call < calls; call++) {
+      const loopStarted = performance.now();
+      for (let call = 0; call < calls && performance.now() - loopStarted < deadlineMs; call++) {
         const started = performance.now();
         scrubAuditText(text);
         fastest = Math.min(fastest, performance.now() - started);
       }
       return fastest;
     };
-    expect(fastestCall(longer, 40) / fastestCall(value, 400)).toBeLessThan(20);
+    // Linear takes about 4 ms for the longer text on an idle machine; a quadratic pattern takes
+    // hundreds of ms per call, so one warm-up call already shows a regression.
+    const warmStarted = performance.now();
+    scrubAuditText(longer);
+    expect(performance.now() - warmStarted).toBeLessThan(perfBudget(250));
+    scrubAuditText(value);
+    expect(fastestCall(longer, 40, perfBudget(500)) / fastestCall(value, 400, perfBudget(500))).toBeLessThan(20);
   });
 
   it('still redacts what the bounded patterns cover', () => {

@@ -30,6 +30,7 @@ import type { ModuleServices } from '../../src/modules/module.js';
 import { openNodeSqlite } from '../../src/store/node-sqlite.js';
 import { ensureSchema, type SqlDatabase, type SqlStatement } from '../../src/store/sql.js';
 import { parseCredential } from '../../src/upstream/credential.js';
+import { perfBudget } from '../perf-budget.js';
 import { API_KEY, createFakeUpstream } from '../upstream/fake-upstream.js';
 import { CREDENTIAL, defaultTools, KEYRING, stubResolver, type ToolDef } from './gateway-harness.js';
 
@@ -376,7 +377,7 @@ describe('refreshStaleCatalogs', () => {
     const ctx: GatewayContext = { ...s.ctx, upstreamFetch: () => hang };
     const started = Date.now();
     expect(await refreshStaleCatalogs(ctx, { timeoutMs: 1_000 })).toMatchObject({ refreshed: 0, failed: 1 });
-    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(Date.now() - started).toBeLessThan(perfBudget(5_000));
     expect(hang).toHaveBeenCalled();
   });
 
