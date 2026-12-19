@@ -7,6 +7,7 @@ point to the owning source. Start with the root [README](../README.md) for the o
 | Question                                                   | Read                                                              |
 | ---------------------------------------------------------- | ----------------------------------------------------------------- |
 | How do I run my own gateway, step by step?                 | [Quickstart](quickstart.md)                                       |
+| How do I connect Claude Code, Codex, omp, Cursor or agy?   | [agentsea-mcp CLI](cli.md)                                        |
 | What does the gateway do today, in detail?                 | [Features reference](features.md)                                 |
 | Which environment variables does it read?                  | [Configuration reference](configuration.md)                       |
 | How do I self-host on Node or Docker?                      | [Self-hosting guide](self-hosting.md)                             |

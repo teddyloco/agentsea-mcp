@@ -5,6 +5,9 @@
   "description": "Open-source, self-hostable Universal Capability Gateway for AI agents: Skills over MCP and MCP over MCP.",
   "license": "Apache-2.0",
   "type": "module",
+  "bin": {
+    "agentsea-mcp": "scripts/agentsea-mcp.mjs"
+  },
   "packageManager": "pnpm@9.15.5",
   "engines": {
     "node": ">=22.13"

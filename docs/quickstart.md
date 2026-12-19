@@ -23,10 +23,14 @@ State: `./data/agentsea-mcp.db`. Remote clients need a TLS proxy and `MCP_RESOUR
 ## 2. Connect an agent
 
 ```bash
-node scripts/agentsea-connect.mjs $GW/mcp --client claude  # or codex, cursor, agy, omp
+printf '%s' "$PERSONAL_INVOKE_TOKEN" | node scripts/agentsea-mcp.mjs token set --token-stdin
+node scripts/agentsea-mcp.mjs install --url $GW/mcp --dry-run   # the diff for every detected agent
+node scripts/agentsea-mcp.mjs install --url $GW/mcp --yes       # or --agent claude,codex,omp,cursor,agy
+node scripts/agentsea-mcp.mjs verify --url $GW/mcp
 ```
 
-Paste the printed entry into the client config with `Authorization: Bearer <PERSONAL_INVOKE_TOKEN>`.
+The token stays in `~/.config/agentsea/token`; agent configs only reference it. Details and every
+command: [CLI guide](cli.md).
 
 ## 3. Register an upstream and approve its tools
 
@@ -57,4 +61,6 @@ export PERSONAL_INVOKE_TOKEN=$(openssl rand -hex 32) PERSONAL_ADMIN_TOKEN=$(open
 node --disable-warning=ExperimentalWarning apps/node/dist/main.js &
 ```
 
-Old tokens get `401` after the restart; update every client. Keep `DATA_ENCRYPTION_KEYS` unchanged.
+Old tokens get `401` after the restart; give agents the new one with
+`printf '%s' "$PERSONAL_INVOKE_TOKEN" | node scripts/agentsea-mcp.mjs token rotate --token-stdin --url $GW/mcp`.
+Keep `DATA_ENCRYPTION_KEYS` unchanged.
