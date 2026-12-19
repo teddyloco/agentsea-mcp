@@ -73,14 +73,21 @@ export function validatePersonalTokens(invoke?: string, admin?: string, extraInv
     throw new Error(`PERSONAL_INVOKE_TOKENS lists at most ${MAX_PERSONAL_INVOKE_TOKENS} tokens`);
   }
   const seen = new Set<string>();
+  let firstEmptyError: string | undefined;
   extraInvoke.forEach((token, index) => {
     const prefix = `PERSONAL_INVOKE_TOKENS entry ${index + 1}: `;
+    // Report malformed tokens at their original positions before reporting the first gap.
+    if (token === '') {
+      firstEmptyError ??= `${prefix}empty`;
+      return;
+    }
     assertUsableToken(token, prefix);
     if (token === admin) throw new Error(`${prefix}must differ from PERSONAL_ADMIN_TOKEN`);
     if (token === invoke) throw new Error(`${prefix}repeats PERSONAL_INVOKE_TOKEN (or PERSONAL_ACCESS_TOKEN)`);
     if (seen.has(token)) throw new Error(`${prefix}repeats an earlier entry`);
     seen.add(token);
   });
+  if (firstEmptyError) throw new Error(firstEmptyError);
 }
 
 export function createPersonalTokenVerifier(config: PersonalConfig) {

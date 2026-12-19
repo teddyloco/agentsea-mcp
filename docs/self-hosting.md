@@ -32,13 +32,16 @@ more invoke tokens, comma separated, for example one per machine so each can be 
 random and at least 32 bytes (`openssl rand -hex 32`; repeated or low-entropy values stop startup),
 and leave `OAUTH_ISSUER` unset. That PAT-only mode refuses `CONSOLE_ENABLED`, `KIT_SKILLS_ENABLED`
 and `EMA_ENABLED`. Rotate a token by setting a new value and restarting: the old one stops working
-immediately. For the AgentSea module (`AGENTSEA_MODULE_ENABLED=true`) add `AGENTSEA_LEASE_HMAC_KEY`
+immediately. To [rotate an invoke token without a gap](auth-contract.md#personal-bearer-tokens-pat-only),
+add the new value to `PERSONAL_INVOKE_TOKENS` and restart. Switch clients to the new token, then
+remove the old value and restart again.
+
+For the AgentSea module (`AGENTSEA_MODULE_ENABLED=true`) add `AGENTSEA_LEASE_HMAC_KEY`
 (32+ bytes; `hex:` or `base64:` prefix to decode, else UTF-8), optionally `AGS_SHIELD_URL`, and, to
 read the instance-wide Shield status, `OBSERVABILITY_ENABLED=true` with
 `OBSERVABILITY_OPERATOR_SUBJECTS` naming the owner subject (`GATEWAY_OWNER_SUBJECT`, or
 `agentsea:personal`). `GET /llms.txt` is always public and lists the endpoint, auth methods, tool
-names and client snippets, never a secret. Details:
-[auth contract](auth-contract.md#personal-bearer-tokens-pat-only).
+names and client snippets, never a secret.
 
 > **Upgrade note: `AGENTSEA_LEASE_HMAC_KEY` encoding.** The key is no longer sniffed: only a
 > `hex:` or `base64:` prefix decodes it, and any other value is used as its UTF-8 bytes. If your key

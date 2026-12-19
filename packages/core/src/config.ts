@@ -425,7 +425,7 @@ export function parseConfig(env: Record<string, string | undefined>, defaults: {
   if (env.PERSONAL_ACCESS_TOKEN !== undefined && env.PERSONAL_ACCESS_TOKEN !== invoke) {
     throw new Error('PERSONAL_ACCESS_TOKEN and PERSONAL_INVOKE_TOKEN disagree');
   }
-  const extraInvoke = csv(env.PERSONAL_INVOKE_TOKENS);
+  const extraInvoke = parsePersonalInvokeTokens(env.PERSONAL_INVOKE_TOKENS);
   validatePersonalTokens(invoke, admin, extraInvoke);
   const personal = invoke !== undefined || admin !== undefined || extraInvoke.length > 0;
   if (personal && env.AUTH_MODE === 'disabled') throw new Error('Personal tokens require authentication');
@@ -1257,6 +1257,14 @@ function parsePrivateAllowlist(value: string | undefined): string[] {
     return `${new URL(`http://${host}/`).hostname}:${port}`;
   });
   return [...new Set(entries)];
+}
+
+function parsePersonalInvokeTokens(value: string | undefined): string[] {
+  if (!value) return [];
+  const entries = value.split(',').map((entry) => entry.replace(/^[ \t]+|[ \t]+$/g, ''));
+  // Keep every other position and whitespace character for validation.
+  if (entries.length > 1 && entries.at(-1) === '') entries.pop();
+  return entries;
 }
 
 function csv(value: string | undefined): string[] {
