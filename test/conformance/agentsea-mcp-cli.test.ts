@@ -781,6 +781,22 @@ describe('agentsea-mcp CLI', () => {
   );
 
   it(
+    'reads the claude config from CLAUDE_CONFIG_DIR instead of HOME/.claude.json',
+    async () => {
+      const home = makeHome();
+      const dir = join(home, 'cc-dir');
+      write(home, 'cc-dir/.claude.json', `${JSON.stringify({ mcpServers: { only_here: { command: 'x' } } })}\n`);
+      write(home, '.claude.json', `${JSON.stringify({ mcpServers: { in_home: { command: 'y' } } })}\n`);
+      const args = ['list', '--agent', 'claude', '--url', 'https://x.example.com/mcp', '--json'];
+      const list = json(await run(home, args, '', { CLAUDE_CONFIG_DIR: dir }));
+      const names = list.servers.map((s: { name: string }) => s.name);
+      expect(names).toContain('only_here');
+      expect(names).not.toContain('in_home');
+    },
+    TIMEOUT,
+  );
+
+  it(
     'masks secret values in dry-run diffs, text and --json, keeping keys and the CLI own strings',
     async () => {
       const home = makeHome();

@@ -849,11 +849,19 @@ const AGENTS = {
   },
 };
 
-const configPath = (agent) => join(HOME, AGENTS[agent].path);
+// Claude Code reads $CLAUDE_CONFIG_DIR/.claude.json (not ~/.claude.json) when that variable is set.
+const configPath = (agent) =>
+  agent === 'claude' && process.env.CLAUDE_CONFIG_DIR
+    ? join(process.env.CLAUDE_CONFIG_DIR, AGENTS.claude.path)
+    : join(HOME, AGENTS[agent].path);
 
 function detected(agent) {
   const spec = AGENTS[agent];
-  return spec.detect.some((file) => existsSync(join(HOME, file))) || which(spec.bin) !== undefined;
+  return (
+    spec.detect.some((file) => existsSync(join(HOME, file))) ||
+    (agent === 'claude' && existsSync(configPath('claude'))) ||
+    which(spec.bin) !== undefined
+  );
 }
 
 function selectAgents(value, fallback = 'detected') {
@@ -1160,9 +1168,18 @@ function applyPlan(plan, run, ctx) {
     const claude = which('claude');
     const run1 = (args) =>
       spawnSync(claude, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 });
+    const firstLine = (r) =>
+      redactText(
+        String(r.stderr ?? '')
+          .split('\n')
+          .find((l) => l.trim()) ?? '',
+      ).trim();
     if (plan.action === 'update') run1(['mcp', 'remove', '-s', 'user', ctx.name]);
     const result = run1(['mcp', 'add-json', '-s', 'user', ctx.name, JSON.stringify(AGENTS.claude.entry(ctx.url))]);
-    if (result.status !== 0) throw new CliError(EXIT.error, 'claude mcp add-json failed');
+    if (result.status !== 0) {
+      const why = firstLine(result);
+      throw new CliError(EXIT.error, `claude mcp add-json failed${why ? `: ${why}` : ''}`);
+    }
     const server = agentServers('claude').find((item) => item.scope === 'user' && item.name === ctx.name);
     if (!server || !isCanonical('claude', server, ctx.url)) {
       plan.warnings.push({
