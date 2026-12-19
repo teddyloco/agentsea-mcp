@@ -6,8 +6,11 @@ export const PERSONAL_ADMIN_SCOPES = ['mcp:manage', 'observability:read', 'obser
 
 type PersonalConfig = Pick<
   GatewayConfig,
-  'resourceUrl' | 'ownerSubject' | 'personalInvokeToken' | 'personalAdminToken'
+  'resourceUrl' | 'ownerSubject' | 'personalInvokeToken' | 'personalInvokeTokens' | 'personalAdminToken'
 >;
+
+/** Most entries in `PERSONAL_INVOKE_TOKENS`. */
+export const MAX_PERSONAL_INVOKE_TOKENS = 16;
 
 const ENCODER = new TextEncoder();
 
@@ -44,30 +47,54 @@ function lowEntropy(token: string): boolean {
   return (chars.length < ENTROPY_CHECK_BELOW_CHARS && bits < 3) || /^(.{1,32}?)\1+$/su.test(token);
 }
 
-export function validatePersonalTokens(invoke?: string, admin?: string) {
+/** Refuses a short, whitespace-bearing, `akema_` or guessable token; `prefix` names its source, never its value. */
+function assertUsableToken(token: string, prefix = '') {
+  if (ENCODER.encode(token).length < 32 || /\s/u.test(token) || token.startsWith('akema_')) {
+    throw new Error(`${prefix}Personal tokens require at least 32 bytes, no whitespace and no akema_ prefix`);
+  }
+  if (lowEntropy(token)) {
+    throw new Error(`${prefix}Personal tokens must be random: generate one with \`openssl rand -hex 32\``);
+  }
+}
+
+/**
+ * Startup checks for the personal tokens. `extraInvoke` are the `PERSONAL_INVOKE_TOKENS` entries:
+ * each passes the same rules as the invoke token, and none may repeat another entry, the invoke
+ * token or the admin token. Errors name the variable and entry position, never a value.
+ */
+export function validatePersonalTokens(invoke?: string, admin?: string, extraInvoke: readonly string[] = []) {
   for (const token of [invoke, admin]) {
-    if (token === undefined) continue;
-    if (ENCODER.encode(token).length < 32 || /\s/u.test(token) || token.startsWith('akema_')) {
-      throw new Error('Personal tokens require at least 32 bytes, no whitespace and no akema_ prefix');
-    }
-    if (lowEntropy(token)) {
-      throw new Error('Personal tokens must be random: generate one with `openssl rand -hex 32`');
-    }
+    if (token !== undefined) assertUsableToken(token);
   }
   if (invoke !== undefined && admin !== undefined && constantTimeEqual(ENCODER.encode(invoke), ENCODER.encode(admin))) {
     throw new Error('Personal invoke and admin tokens must differ');
   }
+  if (extraInvoke.length > MAX_PERSONAL_INVOKE_TOKENS) {
+    throw new Error(`PERSONAL_INVOKE_TOKENS lists at most ${MAX_PERSONAL_INVOKE_TOKENS} tokens`);
+  }
+  const seen = new Set<string>();
+  extraInvoke.forEach((token, index) => {
+    const prefix = `PERSONAL_INVOKE_TOKENS entry ${index + 1}: `;
+    assertUsableToken(token, prefix);
+    if (token === admin) throw new Error(`${prefix}must differ from PERSONAL_ADMIN_TOKEN`);
+    if (token === invoke) throw new Error(`${prefix}repeats PERSONAL_INVOKE_TOKEN (or PERSONAL_ACCESS_TOKEN)`);
+    if (seen.has(token)) throw new Error(`${prefix}repeats an earlier entry`);
+    seen.add(token);
+  });
 }
 
 export function createPersonalTokenVerifier(config: PersonalConfig) {
-  const { personalInvokeToken, personalAdminToken, resourceUrl, ownerSubject } = config;
-  validatePersonalTokens(personalInvokeToken, personalAdminToken);
-  const invokePromise = personalInvokeToken ? sha256(personalInvokeToken) : undefined;
+  const { personalInvokeToken, personalInvokeTokens = [], personalAdminToken, resourceUrl, ownerSubject } = config;
+  validatePersonalTokens(personalInvokeToken, personalAdminToken, personalInvokeTokens);
+  const invokeTokens = personalInvokeToken ? [personalInvokeToken, ...personalInvokeTokens] : personalInvokeTokens;
+  const invokePromise = invokeTokens.length > 0 ? Promise.all(invokeTokens.map(sha256)) : undefined;
   const adminPromise = personalAdminToken ? sha256(personalAdminToken) : undefined;
   return async (token: string): Promise<AuthInfo | undefined> => {
     if (!invokePromise && !adminPromise) return undefined;
-    const [candidate, invoke, admin] = await Promise.all([sha256(token), invokePromise, adminPromise]);
-    const isInvoke = invoke !== undefined && constantTimeEqual(candidate, invoke);
+    const [candidate, invokes = [], admin] = await Promise.all([sha256(token), invokePromise, adminPromise]);
+    // Compare against every invoke digest and OR the results: no early exit on the first match.
+    let isInvoke = false;
+    for (const invoke of invokes) isInvoke = constantTimeEqual(candidate, invoke) || isInvoke;
     const isAdmin = admin !== undefined && constantTimeEqual(candidate, admin);
     if (!isInvoke && !isAdmin) return undefined;
     return {

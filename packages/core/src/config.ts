@@ -24,6 +24,8 @@ export interface GatewayConfig {
   /** OAuth authorization server issuer, e.g. https://agentsea.space. */
   issuer: string;
   personalInvokeToken?: string;
+  /** Additional invoke tokens from `PERSONAL_INVOKE_TOKENS` (one per machine), beyond `personalInvokeToken`. */
+  personalInvokeTokens?: readonly string[];
   personalAdminToken?: string;
   oauthEnabled?: boolean;
   agentseaModuleEnabled?: boolean;
@@ -423,8 +425,9 @@ export function parseConfig(env: Record<string, string | undefined>, defaults: {
   if (env.PERSONAL_ACCESS_TOKEN !== undefined && env.PERSONAL_ACCESS_TOKEN !== invoke) {
     throw new Error('PERSONAL_ACCESS_TOKEN and PERSONAL_INVOKE_TOKEN disagree');
   }
-  validatePersonalTokens(invoke, admin);
-  const personal = invoke !== undefined || admin !== undefined;
+  const extraInvoke = csv(env.PERSONAL_INVOKE_TOKENS);
+  validatePersonalTokens(invoke, admin, extraInvoke);
+  const personal = invoke !== undefined || admin !== undefined || extraInvoke.length > 0;
   if (personal && env.AUTH_MODE === 'disabled') throw new Error('Personal tokens require authentication');
   const patOnly = personal && env.OAUTH_ISSUER === undefined;
   if (patOnly) {
@@ -506,6 +509,7 @@ export function parseConfig(env: Record<string, string | undefined>, defaults: {
   if (personal) {
     Object.defineProperties(config, {
       personalInvokeToken: { value: invoke, enumerable: false },
+      personalInvokeTokens: { value: extraInvoke, enumerable: false },
       personalAdminToken: { value: admin, enumerable: false },
     });
     config.oauthEnabled = !patOnly;
