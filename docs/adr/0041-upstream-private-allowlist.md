@@ -29,9 +29,13 @@ turning it on for a public instance would hand callers the whole private network
    cannot connect elsewhere. Workers refuse to start with the variable set: they cannot reach private
    hosts.
 4. **Upstream traffic only.** The entries join the upstream destination policy (connection create and
-   import, catalog and calls, upstream OAuth). `publicOnly` removes them together with the opt-in for
-   webhooks, artifact pulls, rerank and subscription providers; the OTLP collector policy and Shield
-   never include them.
+   import, catalog and calls). Upstream OAuth narrows them to the upstream's own IP and port: every
+   discovered URL (resource metadata, issuer, authorization, token, registration and revocation
+   endpoints) and every token, refresh and revocation request may reach a listed destination only
+   when it is the upstream's own, so a public upstream's metadata cannot point the gateway at a listed
+   service, while a listed upstream can still run OAuth on its own origin. `publicOnly` removes them
+   together with the opt-in for webhooks, artifact pulls, rerank and subscription providers and EMA
+   IdP key sets; the OTLP collector policy and Shield never include them.
 
 ## Rejected alternatives
 

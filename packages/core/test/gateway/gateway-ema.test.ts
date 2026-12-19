@@ -1903,3 +1903,22 @@ describe('enterprise-managed authorization: tenant diagnostics view', () => {
     expect(overview.json).toMatchObject({ members: { active: 0 }, outcomes: { total: 0 } });
   });
 });
+
+describe('enterprise-managed authorization: key set egress', () => {
+  it('never fetches an issuer key set from an allowlisted private upstream destination', async () => {
+    const t = await emaHarness({ env: { UPSTREAM_PRIVATE_ALLOWLIST: '10.0.0.5:443' } });
+    // The harness answers this key set if the gateway ever asks for it.
+    t.idps.c = await createIdp('https://10.0.0.5', 'RS256');
+    const org = await setUpOrg(t, t.idps.c, {
+      admin: 'admin-a',
+      name: 'private',
+      clientId: 'private-agent',
+      enterpriseSubject: 'carol@private',
+      user: 'user-3',
+    });
+    const res = await exchange(t, await t.idps.c.sign('carol@private', org.client.id), org.client);
+    expect(res.status).not.toBe(200);
+    expect(res.json.error).toBe('temporarily_unavailable');
+    expect(t.idps.c.fetches).toBe(0);
+  });
+});

@@ -653,11 +653,14 @@ every hop is checked again. Link-local and metadata (169.254.0.0/16, `fe80::/10`
 CGNAT, ULA and public addresses are refused at startup and never match even if listed. Plain `http`
 stays loopback-only. On Node the pinned connector checks the host and port of every socket it opens,
 so a fetch that bypassed the URL check still cannot connect elsewhere. Workers refuse to start with
-it set. It reaches upstream traffic only (connections, catalog and calls, upstream OAuth): webhooks,
-artifact pulls, rerank and subscription providers drop it with the opt-in, and the OTLP collector and
-Shield never see it. Residual risk: anyone who may create a connection can reach the listed
-service, so list only services meant to be reachable through the gateway, and keep their own
-authentication and tool approval on.
+it set. It reaches upstream traffic only (connections, catalog and calls). Upstream OAuth narrows it to
+the upstream's own IP and port: a discovered resource metadata URL, issuer or endpoint, and every
+token, refresh and revocation request, may reach a listed destination only when it is that upstream's
+own, so a public upstream advertising `token_endpoint` `http://127.0.0.1:<listed port>` is refused.
+Webhooks, artifact pulls, rerank and subscription providers and EMA IdP key sets drop it with the
+opt-in, and the OTLP collector and Shield never see it. Residual risk: anyone who may create a
+connection can reach the listed service, so list only services meant to be reachable through the
+gateway, and keep their own authentication and tool approval on.
 
 **Workers vs Node egress.** Workers `fetch` cannot pin the checked address, so on Workers a
 hostile authoritative server can still rebind between check and connect

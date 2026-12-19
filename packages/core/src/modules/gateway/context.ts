@@ -468,10 +468,11 @@ function enterpriseRuntime(
   const store = createEmaStore(db, now);
   return {
     store,
-    // IdP key sets are public; no credential header, and no redirect is followed.
+    // IdP key sets are public (never a private network or allowlisted upstream); no credential
+    // header, and no redirect is followed.
     keys: createJwksCache(
       createSafeFetch({
-        ...destinationPolicy,
+        ...publicOnly(destinationPolicy),
         maxRedirects: 0,
         ...(options.fetch ? { fetch: options.fetch } : {}),
       }),

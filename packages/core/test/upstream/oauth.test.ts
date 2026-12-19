@@ -624,3 +624,106 @@ describe('OAuth authorization start allowance', () => {
     expect(requests).toHaveLength(1 + 1 + MAX_METADATA_REDIRECTS);
   });
 });
+
+describe('OAuth and the private upstream allowlist', () => {
+  const MEMORY = 'http://127.0.0.1:18791';
+  const policy = { privateAllowlist: ['127.0.0.1:18791'] };
+
+  /** An upstream at `server` whose OAuth metadata names `issuer` and the given endpoints. */
+  function upstream(server: string, issuer: string, endpoints: Record<string, string>) {
+    const requests: string[] = [];
+    const fetchImpl = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const request = new Request(input, init);
+      requests.push(request.url);
+      if (request.method === 'POST' && request.url === server) {
+        return new Response(null, { status: 401, headers: { 'www-authenticate': 'Bearer' } });
+      }
+      if (protectedResourceMetadataUrls(server).includes(request.url)) {
+        return Response.json({ resource: server, authorization_servers: [issuer] });
+      }
+      if (authorizationServerMetadataUrls(issuer).includes(request.url)) {
+        return Response.json({
+          issuer,
+          code_challenge_methods_supported: ['S256'],
+          client_id_metadata_document_supported: true,
+          ...endpoints,
+        });
+      }
+      if (request.url.endsWith('/token')) {
+        return Response.json({ access_token: 'access-2', token_type: 'Bearer', expires_in: 3600 });
+      }
+      return new Response('not found', { status: 404 });
+    };
+    return { requests, fetchImpl: fetchImpl as typeof fetch };
+  }
+
+  async function service(fetchImpl: typeof fetch) {
+    const { db, vault } = await stores();
+    return createOAuthService({
+      db,
+      vault,
+      policy,
+      fetch: fetchImpl,
+      now: () => 1_000_000,
+      publicOrigin: 'https://gw.test',
+    });
+  }
+
+  it('refuses a public upstream whose metadata names an allowlisted private token endpoint', async () => {
+    const server = 'https://mcp.example/mcp';
+    const issuer = 'https://as.example';
+    const { requests, fetchImpl } = upstream(server, issuer, {
+      authorization_endpoint: `${issuer}/authorize`,
+      token_endpoint: `${MEMORY}/token`,
+    });
+    const error = await (await service(fetchImpl)).start('u1', { id: 'c1', url: server }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(OAuthFlowError);
+    expect((error as OAuthFlowError).code).toBe('blocked_destination');
+    expect(requests.some((url) => url.startsWith(MEMORY))).toBe(false);
+  });
+
+  it('refuses a public upstream naming an allowlisted private issuer or resource metadata', async () => {
+    const server = 'https://mcp.example/mcp';
+    const viaIssuer = upstream(server, MEMORY, {
+      authorization_endpoint: `${MEMORY}/authorize`,
+      token_endpoint: `${MEMORY}/token`,
+    });
+    const issuerError = await (await service(viaIssuer.fetchImpl))
+      .start('u1', { id: 'c1', url: server })
+      .catch((e: unknown) => e);
+    expect((issuerError as OAuthFlowError).code).toBe('blocked_destination');
+    expect(viaIssuer.requests.some((url) => url.startsWith(MEMORY))).toBe(false);
+
+    const requests: string[] = [];
+    const challenge = (async (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init);
+      requests.push(request.url);
+      return new Response(null, {
+        status: 401,
+        headers: { 'www-authenticate': `Bearer resource_metadata="${MEMORY}/.well-known/oauth-protected-resource"` },
+      });
+    }) as typeof fetch;
+    const metadataError = await (await service(challenge))
+      .start('u1', { id: 'c1', url: server })
+      .catch((e: unknown) => e);
+    expect((metadataError as OAuthFlowError).code).toBe('blocked_destination');
+    expect(requests).toEqual([server]);
+  });
+
+  it('runs OAuth for an allowlisted upstream on its own origin, and refreshes there', async () => {
+    const server = `${MEMORY}/mcp`;
+    const { fetchImpl } = upstream(server, MEMORY, {
+      authorization_endpoint: `${MEMORY}/authorize`,
+      token_endpoint: `${MEMORY}/token`,
+    });
+    const oauth = await service(fetchImpl);
+    const started = await oauth.start('u1', { id: 'c1', url: server });
+    expect(started.authorizationUrl.startsWith(`${MEMORY}/authorize?`)).toBe(true);
+    expect(started.issuer).toBe(MEMORY);
+    const own = grant({ issuer: MEMORY, tokenEndpoint: `${MEMORY}/token`, resource: server });
+    expect((await oauth.refresh(own, 'u1')).accessToken).toBe('access-2');
+    // A grant for another upstream never reaches the listed service, whatever its token endpoint says.
+    const other = grant({ tokenEndpoint: `${MEMORY}/token`, resource: 'https://mcp.example/mcp' });
+    await expect(oauth.refresh(other, 'u1')).rejects.toMatchObject({ code: 'blocked_destination' });
+  });
+});
