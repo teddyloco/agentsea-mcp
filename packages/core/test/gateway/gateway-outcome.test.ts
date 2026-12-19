@@ -110,7 +110,8 @@ describe('upstream failures', () => {
     const { h, call } = await setup();
     const startedAt = Date.now();
     const read = await call('resume', 'echo');
-    // Ends after the SDK's reconnect delay, not the 30 s upstream deadline.
+    // Ends after the SDK's reconnect delay, not the 30 s upstream deadline. Deliberately not scaled
+    // by perfBudget: a widened bound would reach the deadline it tells apart from.
     expect(Date.now() - startedAt).toBeLessThan(10_000);
     expect(read.error).toMatchObject({ code: 'budget_exceeded', outcome: 'unknown', retryable: true });
     expect(read.error.message).toContain('after it answered the tool call');
@@ -126,7 +127,7 @@ describe('upstream failures', () => {
     const startedAt = Date.now();
     const read = await call('reuse', 'echo');
     // The resume may continue the call's own stream, so its refusal ends the call at once rather
-    // than after the 30 s upstream deadline.
+    // than after the 30 s upstream deadline. Not scaled by perfBudget, which would reach that deadline.
     expect(Date.now() - startedAt).toBeLessThan(10_000);
     expect(read.error).toMatchObject({ code: 'budget_exceeded', outcome: 'unknown', retryable: true });
   }, 15_000);

@@ -34,7 +34,10 @@ jobs:
 
   checks:
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","vps-cloud"]') || 'ubuntu-latest' }}
-    timeout-minutes: 15
+    timeout-minutes: 50
+    env:
+      # Timing bounds in the tests assume an idle machine; the shared runner is not one.
+      PERF_BUDGET_MULTIPLIER: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

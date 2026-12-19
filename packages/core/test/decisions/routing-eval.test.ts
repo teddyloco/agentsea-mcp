@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { type CapabilityKind, DEFAULT_DECISION_CONFIG } from '../../src/decisions/decision-config.js';
 import { type Capability, routeTask } from '../../src/decisions/decision-engine.js';
+import { perfBudget } from '../perf-budget.js';
 import { capability } from './capability-fixture.js';
 
 /**
@@ -25,7 +26,7 @@ const TOP3_FLOOR = 0.85;
 /** Mean reciprocal rank of the first expected capability it must keep. */
 const MRR_FLOOR = 0.75;
 /** The deterministic routing p95 target, in milliseconds. */
-const P95_TARGET_MS = 500;
+const P95_TARGET_MS = perfBudget(500);
 /** Catalog size of the latency run: the capacity target of 10,000 releases' metadata. */
 const SCALED_CATALOG = 10_000;
 

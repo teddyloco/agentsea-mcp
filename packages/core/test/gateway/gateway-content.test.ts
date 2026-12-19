@@ -1079,7 +1079,8 @@ describe('federated reads under the request allowance', () => {
     state.breakReads = true;
     const startedAt = Date.now();
     const refused = await refusal(agent.readResource({ uri: README }));
-    // Ends after the SDK's reconnect delay, not the 30 s upstream deadline.
+    // Ends after the SDK's reconnect delay, not the 30 s upstream deadline. Deliberately not scaled
+    // by perfBudget: a widened bound would reach the deadline it tells apart from.
     expect(Date.now() - startedAt).toBeLessThan(10_000);
     expect(refused.data).toMatchObject({ error: 'budget_exceeded' });
   }, 15_000);
@@ -1128,7 +1129,7 @@ describe('federated reads under the request allowance', () => {
     const startedAt = Date.now();
     const refused = await refusal(agent.readResource({ uri: README }));
     // The resume may continue the read's own stream, so its refusal ends the read at once rather
-    // than after the 30 s upstream deadline.
+    // than after the 30 s upstream deadline. Not scaled by perfBudget, which would reach that deadline.
     expect(Date.now() - startedAt).toBeLessThan(10_000);
     expect(refused.data).toMatchObject({ error: 'budget_exceeded' });
   }, 15_000);

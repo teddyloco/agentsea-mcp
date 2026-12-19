@@ -8,6 +8,7 @@ import { MAX_CONNECTIONS_PER_OWNER } from '../../src/modules/gateway/limits.js';
 import { openNodeSqlite } from '../../src/store/node-sqlite.js';
 import { ensureSchema, type SqlDatabase } from '../../src/store/sql.js';
 import { createTestApp, rpc } from '../helpers.js';
+import { perfBudget } from '../perf-budget.js';
 import { FREE_D1_QUERIES_PER_INVOCATION, type Query, recordingDatabase } from './gateway-harness.js';
 
 const OWNER = 'user-1';
@@ -175,7 +176,7 @@ describe('content listing budget', () => {
       expect(pages).toBeGreaterThanOrEqual((CONNECTIONS * ITEMS * 0.9) / CONTENT_PAGE_SIZE);
       // Builds and pages a large catalog: slow on a loaded runner, so it gets a wider timeout.
     },
-    30_000,
+    perfBudget(30_000),
   );
 
   it('refuses a malformed or forged cursor', async () => {

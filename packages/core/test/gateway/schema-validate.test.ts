@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { hasNestedQuantifier, SCHEMA_LIMITS, validateArguments } from '../../src/modules/gateway/schema-validate.js';
+import { perfBudget } from '../perf-budget.js';
 
 describe('validateArguments', () => {
   it('accepts matching arguments and an empty schema', () => {
@@ -97,14 +98,14 @@ describe('validateArguments: every reachable subschema is checked', () => {
   it('refuses a catastrophic pattern reached through a $ref to a vendor keyword', () => {
     const schema = { type: 'object', properties: { s: { $ref: '#/x-hidden' } }, 'x-hidden': redos };
     let check: unknown;
-    expect(elapsed(() => (check = validateArguments(schema, attack)))).toBeLessThan(200);
+    expect(elapsed(() => (check = validateArguments(schema, attack)))).toBeLessThan(perfBudget(200));
     expect(check).toMatchObject({ code: 'schema_unsupported', reason: 'unsafe_pattern' });
   });
 
   it('refuses a catastrophic pattern reached through an $anchor under a vendor keyword', () => {
     const schema = { type: 'object', properties: { s: { $ref: '#h' } }, 'x-h': { $anchor: 'h', ...redos } };
     let check: unknown;
-    expect(elapsed(() => (check = validateArguments(schema, attack)))).toBeLessThan(200);
+    expect(elapsed(() => (check = validateArguments(schema, attack)))).toBeLessThan(perfBudget(200));
     expect(check).toMatchObject({ code: 'schema_unsupported', reason: 'unsafe_pattern' });
   });
 
@@ -168,7 +169,7 @@ describe('validateArguments: recursive reference keywords', () => {
     };
     const nested = (depth: number): unknown => (depth === 0 ? [] : [nested(depth - 1)]);
     let check: unknown;
-    expect(elapsed(() => (check = validateArguments(exponential, { a: nested(24) })))).toBeLessThan(200);
+    expect(elapsed(() => (check = validateArguments(exponential, { a: nested(24) })))).toBeLessThan(perfBudget(200));
     expect(check).toMatchObject({ code: 'schema_unsupported', reason: 'unsupported_keyword' });
   });
 
@@ -199,7 +200,7 @@ describe('validateArguments: recursive reference keywords', () => {
 describe('validateArguments: work budget', () => {
   // Each case below runs for seconds to minutes without the budget; the bounds are generous so a
   // slow machine passes, while still proving the refusal comes long before that.
-  const budgetBound = 1_500;
+  const budgetBound = perfBudget(1_500);
   const manyStrings = Object.fromEntries(Array.from({ length: 19_000 }, (_, i) => [`k${i}`, 'x']));
 
   const refusedQuickly = (schema: unknown, args: Record<string, unknown>) => {
@@ -324,7 +325,7 @@ describe('validateArguments: regex backtracking', () => {
   const timed = (schema: unknown, args: Record<string, unknown>) => {
     let check: unknown;
     // Without the charge these matches run for seconds to minutes.
-    expect(elapsed(() => (check = validateArguments(schema, args)))).toBeLessThan(500);
+    expect(elapsed(() => (check = validateArguments(schema, args)))).toBeLessThan(perfBudget(500));
     return expect(check);
   };
 
@@ -423,7 +424,7 @@ describe('validateArguments: regex backtracking', () => {
   it('prepares a deeply nested pattern quickly and bounds total pattern analysis', () => {
     const deep = `${'('.repeat(255)}a${')'.repeat(255)}`;
     expect(elapsed(() => expect(validateArguments(withPattern(deep), { s: 'a' })).toEqual({ ok: true }))).toBeLessThan(
-      100,
+      perfBudget(100),
     );
     const many = (count: number) => ({
       type: 'object',
@@ -431,7 +432,7 @@ describe('validateArguments: regex backtracking', () => {
         Array.from({ length: count }, (_, i) => [`p${i}`, { type: 'string', pattern: `^${i}${'[a-z]-'.repeat(80)}$` }]),
       ),
     });
-    expect(elapsed(() => expect(validateArguments(many(130), {})).toEqual({ ok: true }))).toBeLessThan(500);
+    expect(elapsed(() => expect(validateArguments(many(130), {})).toEqual({ ok: true }))).toBeLessThan(perfBudget(500));
     expect(validateArguments(many(140), {})).toMatchObject({ code: 'schema_unsupported', reason: 'too_complex' });
   });
 
@@ -486,7 +487,9 @@ describe('validateArguments: format, dialects and regex flags', () => {
   it('never asserts format, so no format regex runs on caller input', () => {
     const url = { type: 'object', properties: { u: { type: 'string', format: 'url' } } };
     let check: unknown;
-    expect(elapsed(() => (check = validateArguments(url, { u: `http://${'a'.repeat(40)}\u0000` })))).toBeLessThan(100);
+    expect(elapsed(() => (check = validateArguments(url, { u: `http://${'a'.repeat(40)}\u0000` })))).toBeLessThan(
+      perfBudget(100),
+    );
     expect(check).toEqual({ ok: true });
     const date = { type: 'object', properties: { d: { type: 'string', format: 'date' } } };
     expect(validateArguments(date, { d: 'tomorrow' })).toEqual({ ok: true });
@@ -534,7 +537,7 @@ describe('validateArguments: argument bounds', () => {
     const schema = { type: 'object', properties: { a: { type: 'array', uniqueItems: true } } };
     const numbers = Array.from({ length: 19_000 }, (_, i) => i);
     let check: unknown;
-    expect(elapsed(() => (check = validateArguments(schema, { a: numbers })))).toBeLessThan(200);
+    expect(elapsed(() => (check = validateArguments(schema, { a: numbers })))).toBeLessThan(perfBudget(200));
     expect(check).toEqual({ ok: true });
   });
 
@@ -575,7 +578,7 @@ describe('validateArguments: argument bounds', () => {
     const schema = { type: 'object', properties: { b: { type: 'array', uniqueItems: true } } };
     const big = Array.from({ length: 19_990 }, (_, i) => i);
     let check: unknown;
-    expect(elapsed(() => (check = validateArguments(schema, { b: big, x: [1, 1] })))).toBeLessThan(200);
+    expect(elapsed(() => (check = validateArguments(schema, { b: big, x: [1, 1] })))).toBeLessThan(perfBudget(200));
     expect(check).toMatchObject({ code: 'invalid_arguments', path: '/b', keyword: 'size' });
     // Without the duplicate elsewhere the same array is checked in linear time and accepted.
     expect(validateArguments(schema, { b: big })).toEqual({ ok: true });

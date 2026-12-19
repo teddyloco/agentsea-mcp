@@ -13,6 +13,7 @@ import type { Principal } from '../src/auth/verifier.js';
 import { purgeExpiredGatewayData, resolveDiagnosticRetentionDays } from '../src/modules/gateway/index.js';
 import { openNodeSqlite } from '../src/store/node-sqlite.js';
 import { batchChanges, ensureSchema, type SqlDatabase } from '../src/store/sql.js';
+import { perfBudget } from './perf-budget.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.UTC(2026, 11, 6);
@@ -235,18 +236,31 @@ describe('audit text scrubbing cost', () => {
 
   it.each(Object.entries(hostile))('stays linear on a hostile value (%s)', (_name, value) => {
     expect(value.length).toBeGreaterThanOrEqual(4096);
+    // Wall time on a shared runner is not a property of the scrubber, so compare it with itself:
+    // the same text at 8x the length. Linear scrubbing takes about 8x as long (measured: 8.0), a
+    // quadratic pattern about 64x, and load stretches both measurements alike. The bound of 20x sits
+    // 2.5x above linear and a third of the quadratic ratio, with no allowance for machine speed.
+    const longer = value.repeat(8);
+    // The fastest single call: a preempted or throttled call only ever adds time, and a call this
+    // short is unpreempted often enough in a few dozen tries, where a batch of calls rarely is.
+    // The tries stop once their total passes `deadlineMs`, so a regressed pattern fails fast.
+    const fastestCall = (text: string, calls: number, deadlineMs: number): number => {
+      let fastest = Number.POSITIVE_INFINITY;
+      const loopStarted = performance.now();
+      for (let call = 0; call < calls && performance.now() - loopStarted < deadlineMs; call++) {
+        const started = performance.now();
+        scrubAuditText(text);
+        fastest = Math.min(fastest, performance.now() - started);
+      }
+      return fastest;
+    };
+    // Linear takes about 4 ms for the longer text on an idle machine; a quadratic pattern takes
+    // hundreds of ms per call, so one warm-up call already shows a regression.
+    const warmStarted = performance.now();
+    scrubAuditText(longer);
+    expect(performance.now() - warmStarted).toBeLessThan(perfBudget(250));
     scrubAuditText(value);
-    const runs = 20;
-    // The fastest of a few batches: load on a shared runner only ever adds time to a batch.
-    let fastest = Number.POSITIVE_INFINITY;
-    for (let batch = 0; batch < 5; batch++) {
-      const started = performance.now();
-      for (let run = 0; run < runs; run++) scrubAuditText(value);
-      fastest = Math.min(fastest, (performance.now() - started) / runs);
-    }
-    // Linear scrubbing takes well under 0.1 ms here; the quadratic patterns took 4 to 8 ms, so a
-    // 3 ms bound leaves room for a loaded runner and still fails a quadratic pattern.
-    expect(fastest).toBeLessThan(3);
+    expect(fastestCall(longer, 40, perfBudget(500)) / fastestCall(value, 400, perfBudget(500))).toBeLessThan(20);
   });
 
   it('still redacts what the bounded patterns cover', () => {
