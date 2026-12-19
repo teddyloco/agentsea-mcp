@@ -45,6 +45,8 @@ bytes of every file the CLI changed (mode `600`), including any secret that file
 | cursor | `~/.cursor/mcp.json`                               | stdio bridge                |
 | agy    | `~/.gemini/antigravity-cli/mcp_config.json`        | stdio bridge                |
 
+When `CLAUDE_CONFIG_DIR` is set, the claude file is `$CLAUDE_CONFIG_DIR/.claude.json`, as Claude Code reads it.
+
 ## Commands
 
 - `install [--agent a,b|detected|all] [--replace] [--no-verify]` edits one entry and keeps every
