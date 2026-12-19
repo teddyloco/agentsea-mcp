@@ -1,0 +1,75 @@
+# agentsea-mcp CLI
+
+`scripts/agentsea-mcp.mjs` connects coding agents to an AgentSea MCP Gateway (Streamable HTTP,
+bearer personal access token) and keeps them connected. One file, Node 22.13+, no dependencies.
+From a clone run `node scripts/agentsea-mcp.mjs`, or `npm link` once to get `agentsea-mcp` (the
+root `package.json` declares the bin). After an install, `~/.config/agentsea/bin/agentsea-mcp` is a
+stable copy that agent configs call, so they never depend on the clone or the working directory.
+
+```bash
+agentsea-mcp token set                       # hidden prompt; or --token-stdin / --token-file FILE
+agentsea-mcp install --dry-run               # show the diff for every detected agent, write nothing
+agentsea-mcp install --yes                   # plan -> backup -> atomic write -> verify -> auto-rollback
+agentsea-mcp verify --transport both --repeat 5
+agentsea-mcp doctor                          # read-only: permissions, leaked tokens, env, /healthz
+```
+
+Global flags: `--json`, `--dry-run`, `--yes`, `--url` (default `https://mcp.agentsea.space/mcp`),
+`--name` (default `agentsea`). Exit codes: 0 ok, 1 error, 2 usage, 3 verify failed, 4 conflict,
+5 not found.
+
+## Where the token lives
+
+Only in `~/.config/agentsea/token` (directory `700`, file `600`). There is no `--token` flag, it is
+never printed, and `--json` output is redacted. `token rotate` checks the new token with an MCP
+`initialize` before it atomically replaces the old one. Agent configs hold an indirection, never the
+token: Claude Code `headersHelper` (the shim prints the header; `sh` only, no Node start-up), Codex
+`bearer_token_env_var = "AGENTSEA_MCP_TOKEN"` filled by a marked block in `~/.zshenv` (plus
+`~/.profile` and `~/.bash_profile` when present, `~/.profile` when zsh is missing) that reads the
+file, omp an `Authorization: "!<shim> auth-helper --format bearer"` command, and Cursor and
+Antigravity (`agy`) a stdio `bridge` that reads the token file for every request.
+
+| Agent  | File                                               | Auth                        |
+| ------ | -------------------------------------------------- | --------------------------- |
+| claude | `claude mcp add-json -s user`, or `~/.claude.json` | `headersHelper`             |
+| codex  | `~/.codex/config.toml` (only its block)            | env var from the token file |
+| omp    | `~/.omp/agent/mcp.json`                            | `!command` header           |
+| cursor | `~/.cursor/mcp.json`                               | stdio bridge                |
+| agy    | `~/.gemini/antigravity-cli/mcp_config.json`        | stdio bridge                |
+
+## Commands
+
+- `install [--agent a,b|detected|all] [--replace] [--no-verify]` edits one entry and keeps every
+  other byte (JSONC comments, other servers, TOML tables). It is idempotent, refuses an entry of the
+  same name that points elsewhere unless `--replace` (exit 4), backs files up to
+  `~/.config/agentsea/backups/<run>/` with a SHA-256 manifest, and restores them if verification fails.
+- `sync` restores the canonical entry on every detected agent. `rollback [--last|--run ID]` and
+  `backups list` work on the backup runs; a file changed since the run is reported, not overwritten.
+- `verify [--agent ..|--url U] [--transport http|stdio|both] [--repeat N] [--timeout 10s]` gets the
+  auth the way the agent does (runs the helper, the `!` command, reads the env in a login shell,
+  spawns the bridge), then `initialize`, `notifications/initialized` and `tools/list` (all pages,
+  JSON or SSE). It reports `initialize_ms`, `tools_list_ms` p50/max, tool count and schema bytes,
+  checks that a request without a token gets `401` with `WWW-Authenticate`, and classifies failures
+  as `auth_401`, `env_missing`, `tls`, `timeout`, `zero_tools`, `protocol_mismatch` or `unreachable`.
+- `list` / `status` show every configured server as `agentsea`, `drift`, `folded`, `duplicate` or
+  `local-only`, without URLs, headers or credential-shaped names.
+- `fold [--only a,b] [--resolve-env] --manage-token-stdin` moves remote HTTP servers found in the
+  agents into the gateway with `POST /api/v1/connections/import/preview` then `/apply`, 20 per batch,
+  deduplicated by URL. It needs a one-time `mcp:manage` token, never stored; `${VAR}` values are sent
+  only with `--resolve-env`; stdio servers stay local and untouched. Nothing is pruned.
+- `remote install|verify|doctor --ssh HOST [--as USER] [--docker-exec CONTAINER]` copies the script
+  to the target user's `~/.local/bin` and runs it there; the token travels on ssh stdin only.
+
+## Compared with `ak mcp` and `add-mcp`
+
+|                                | agentsea-mcp                                                   | `ak mcp` (AgentKit)                      | `add-mcp`                                     |
+| ------------------------------ | -------------------------------------------------------------- | ---------------------------------------- | --------------------------------------------- |
+| Agents                         | claude, codex, omp, cursor, agy                                | Claude-style JSON; Codex mirror (`link`) | many                                          |
+| Token in config files          | never (helper, env, bridge)                                    | entry as given                           | header as given, `${VAR}` or a bearer env var |
+| Backup, atomic write, rollback | SHA-256 manifest; auto-rollback on failed verify               | not documented                           | not documented                                |
+| Verify                         | auth as the agent gets it, both transports, 401 check, latency | starts stdio servers                     | no                                            |
+| Leaked-token scan              | `doctor` (fingerprints, backups too)                           | no                                       | no                                            |
+| Move servers into a gateway    | `fold` (preview, apply)                                        | no                                       | no (`sync` unifies names)                     |
+| Remote machines                | `remote` over ssh, sudo, docker exec                           | no                                       | no                                            |
+
+Compiled from their public docs (December 2026); they target many servers, this CLI one gateway.

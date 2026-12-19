@@ -12,7 +12,7 @@ Repository layout, local commands and tests. Configuration variables are in the
 | `apps/worker`           | Cloudflare Workers adapter and `wrangler.jsonc` (staging and production)    |
 | `apps/node`             | Node 22.13+ self-host adapter (`node:sqlite` storage), used by `Dockerfile` |
 | `apps/fixture-upstream` | Credential-gated test upstream MCP server for staging smoke tests           |
-| `scripts/`              | Deploy guard, live smoke test, blast-radius test runner                     |
+| `scripts/`              | Deploy guard, smoke tests, `agentsea-mcp` agent CLI ([guide](cli.md))       |
 | `test/conformance`      | MCP conformance suite run against the Worker and Node adapters              |
 | `docs/`                 | Threat model, auth contract, support matrix and ADRs ([index](README.md))   |
 
