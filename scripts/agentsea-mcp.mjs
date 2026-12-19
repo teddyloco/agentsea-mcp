@@ -675,7 +675,10 @@ function tomlUpsertServer(text, name, block) {
       for (const extent of managed) for (let n = extent.start; n < extent.end; n++) remove.add(n);
       insertAt = managed.length ? managed[0].start : end;
     } else if (CODEX_DROPPED_TABLES.has(table.path[2])) {
-      for (let n = table.start; n < end; n++) remove.add(n);
+      // Its blank separator lines go with it, so no gap is left before the next table.
+      let upTo = end;
+      if (table.end < lines.length) while (upTo < table.end && /^\s*$/.test(lines[upTo])) upTo++;
+      for (let n = table.start; n < upTo; n++) remove.add(n);
     }
   }
   const main = ours.find((table) => table.path.length === 2);
@@ -697,8 +700,14 @@ const CODEX_MANAGED_KEYS = new Set([
   'args',
   'http_headers',
   'env_http_headers',
+  // stdio-only keys: Codex rejects the whole file when a streamable_http server carries them.
+  'env',
+  'env_vars',
+  'cwd',
+  // a disabled leftover would leave the gateway entry silently off.
+  'enabled',
 ]);
-const CODEX_DROPPED_TABLES = new Set(['http_headers', 'env_http_headers']);
+const CODEX_DROPPED_TABLES = new Set(['http_headers', 'env_http_headers', 'env']);
 
 function codexBlock(name, url) {
   const table = /^[A-Za-z0-9_-]+$/.test(name) ? name : JSON.stringify(name);
@@ -1019,11 +1028,64 @@ function canonicalStrings(ctx) {
   return keep;
 }
 
-/** Keep keys, mask every other string value: a diff may show what changes, never a user's secret. */
-function maskLine(line, keep) {
-  return line.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, (match, offset) => {
-    if (keep.has(match.slice(1, -1)) || /^\s*[:=]/.test(line.slice(offset + match.length))) return match;
-    return `${match[0]}[masked]${match[0]}`;
+/**
+ * Mask a whole file line by line: keep keys and the strings in `keep`, mask every other string value,
+ * every comment and every line inside a multi-line string or block comment. State runs across lines,
+ * so a diff slice never shows the middle of a multi-line string unmasked.
+ */
+function maskText(text, keep) {
+  let multi = null;
+  return text.split('\n').map((line) => {
+    let out = '';
+    let i = 0;
+    if (multi) {
+      const close = line.indexOf(multi);
+      if (close === -1) return '[masked]';
+      i = close + multi.length;
+      multi = null;
+      out = '[masked]';
+    }
+    while (i < line.length) {
+      const c = line[i];
+      const triple = line.startsWith('"""', i) ? '"""' : line.startsWith("'''", i) ? "'''" : null;
+      if (triple) {
+        const close = line.indexOf(triple, i + 3);
+        out += `${triple}[masked]`;
+        if (close === -1) {
+          multi = triple;
+          break;
+        }
+        out += triple;
+        i = close + 3;
+      } else if (c === '"' || c === "'") {
+        let end = i + 1;
+        while (end < line.length && line[end] !== c) end += c === '"' && line[end] === '\\' ? 2 : 1;
+        if (end >= line.length) {
+          out += `${c}[masked]`;
+          break;
+        }
+        const raw = line.slice(i, end + 1);
+        const isKey = /^\s*[:=]/.test(line.slice(end + 1));
+        out += keep.has(raw.slice(1, -1)) || isKey ? raw : `${c}[masked]${c}`;
+        i = end + 1;
+      } else if (c === '#' || line.startsWith('//', i)) {
+        out += `${c === '#' ? '#' : '//'} [masked]`;
+        break;
+      } else if (line.startsWith('/*', i)) {
+        const close = line.indexOf('*/', i + 2);
+        out += '/* [masked]';
+        if (close === -1) {
+          multi = '*/';
+          break;
+        }
+        out += ' */';
+        i = close + 2;
+      } else {
+        out += c;
+        i++;
+      }
+    }
+    return out;
   });
 }
 
@@ -1034,8 +1096,10 @@ function lineDiff(file, before, after, keep) {
   while (p < a.length && p < b.length && a[p] === b[p]) p++;
   let s = 0;
   while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
-  const removed = a.slice(p, a.length - s).map((line) => `-${maskLine(line, keep)}`);
-  const added = b.slice(p, b.length - s).map((line) => `+${maskLine(line, keep)}`);
+  const maskedA = maskText(before ?? '', keep);
+  const maskedB = maskText(after, keep);
+  const removed = maskedA.slice(p, a.length - s).map((line) => `-${line}`);
+  const added = maskedB.slice(p, b.length - s).map((line) => `+${line}`);
   const header = [`--- ${tilde(file)}${before === undefined ? ' (new file)' : ''}`, `+++ ${tilde(file)}`];
   return redactText(
     [...header, `@@ -${p + 1},${removed.length} +${p + 1},${added.length} @@`, ...removed, ...added].join('\n'),
@@ -1961,7 +2025,7 @@ async function cmdFold(values) {
       if (record.action !== 'pending') continue;
       const item = answered.get(record.source);
       record.action = item?.action ?? 'refuse';
-      if (item?.reason) record.reason = item.reason;
+      if (item?.reason) record.reason = safeName(String(item.reason));
       if (item?.message) record.message = redactText(item.message);
       if (item?.id) record.id = item.id;
       if (item?.action === 'create' && item.id) {
@@ -2305,6 +2369,7 @@ async function cmdBridge(values) {
     await fetch(url, {
       method: 'DELETE',
       headers: { 'mcp-session-id': session.id, ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      redirect: 'error',
       signal: AbortSignal.timeout(3000),
     })
       .then((response) => response.body?.cancel())

@@ -53,10 +53,12 @@ bytes of every file the CLI changed (mode `600`), including any secret that file
   `~/.config/agentsea/backups/<run>/` with a SHA-256 manifest, and restores them if verification fails.
   If a write fails part-way (for example `claude mcp add-json`), every file already touched in that
   run is restored, the backup run id is printed and the exit code is non-zero. In a Codex block only
-  `url`, `bearer_token_env_var` and the auth keys are rewritten: other keys such as
-  `startup_timeout_sec` and sub-tables such as `[mcp_servers.agentsea.env]` stay (header/auth
-  sub-tables `http_headers` and `env_http_headers` are dropped). `--dry-run` shows the diff with every
-  string value masked except the ones the CLI writes itself.
+  `url`, `bearer_token_env_var` and the auth keys are rewritten; other keys such as
+  `startup_timeout_sec` and `tool_timeout_sec` stay. Keys and tables that a streamable HTTP server
+  must not have (`command`, `args`, `env`, `env_vars`, `cwd`, `enabled`, `[mcp_servers.agentsea.env]`,
+  `http_headers`, `env_http_headers`) are dropped, because Codex rejects the whole file otherwise.
+  `--dry-run` shows the diff with every
+  string value, comment and multi-line string masked except the strings the CLI writes itself.
 - `sync` restores the canonical entry on every detected agent. `rollback [--last|--run ID]` and
   `backups list` work on the backup runs; a file changed since the run is reported, not overwritten.
 - `verify [--agent ..|--url U] [--transport http|stdio|both] [--repeat N] [--timeout 10s]` gets the

@@ -824,14 +824,14 @@ describe('agentsea-mcp CLI', () => {
   );
 
   it(
-    'keeps unknown keys and sub-tables of a Codex server block and drops only its old auth tables',
+    'rewrites a Codex block as http: keeps timeouts and other keys, drops stdio-only keys, env and auth tables',
     async () => {
       const home = makeHome();
       await run(home, ['token', 'set', '--token-stdin'], fake.token);
       const file = write(
         home,
         '.codex/config.toml',
-        `[mcp_servers.agentsea]\nurl = "https://other.example.com/mcp"\nstartup_timeout_sec = 20\nargs = [\n  "a",\n  "b",\n]\ntool_timeout_sec = 5\n\n[mcp_servers.agentsea.env]\nFOO = "bar"\n\n[mcp_servers.agentsea.http_headers]\nX-Api-Key = "old"\n\n[other]\nx = 1\n`,
+        `[mcp_servers.agentsea]\nurl = "https://other.example.com/mcp"\nstartup_timeout_sec = 20\nargs = [\n  "a",\n  "b",\n]\nenv_vars = ["A"]\ncwd = "/srv"\nenabled = false\ntool_timeout_sec = 5\n\n[mcp_servers.agentsea.env]\nFOO = "bar"\n\n[mcp_servers.agentsea.http_headers]\nX-Api-Key = "old"\n\n[other]\nx = 1\n`,
       );
       const run1 = await run(home, [
         'install',
@@ -845,7 +845,7 @@ describe('agentsea-mcp CLI', () => {
       ]);
       expect(run1.code, run1.stdout + run1.stderr).toBe(0);
       expect(readFileSync(file, 'utf8')).toBe(
-        `[mcp_servers.agentsea]\nurl = "${fake.url}"\nbearer_token_env_var = "AGENTSEA_MCP_TOKEN"\nstartup_timeout_sec = 20\ntool_timeout_sec = 5\n\n[mcp_servers.agentsea.env]\nFOO = "bar"\n\n\n[other]\nx = 1\n`,
+        `[mcp_servers.agentsea]\nurl = "${fake.url}"\nbearer_token_env_var = "AGENTSEA_MCP_TOKEN"\nstartup_timeout_sec = 20\ntool_timeout_sec = 5\n\n[other]\nx = 1\n`,
       );
       const again = await run(home, [
         'install',
@@ -859,6 +859,58 @@ describe('agentsea-mcp CLI', () => {
         '--json',
       ]);
       expect(json(again).agents[0].files).toEqual([]);
+
+      // A trailing env table is dropped without eating the final newline; an inline env goes too.
+      write(
+        home,
+        '.codex/config.toml',
+        '[mcp_servers.agentsea]\ncommand = "node"\nstartup_timeout_sec = 7\n\n[mcp_servers.agentsea.env]\nBAR = "baz"\n',
+      );
+      const second = await run(home, [
+        'install',
+        '--agent',
+        'codex',
+        '--url',
+        fake.url,
+        '--replace',
+        '--yes',
+        '--no-verify',
+      ]);
+      expect(second.code, second.stdout + second.stderr).toBe(0);
+      expect(readFileSync(file, 'utf8')).toBe(
+        `[mcp_servers.agentsea]\nurl = "${fake.url}"\nbearer_token_env_var = "AGENTSEA_MCP_TOKEN"\nstartup_timeout_sec = 7\n\n`,
+      );
+      write(
+        home,
+        '.codex/config.toml',
+        '[mcp_servers.agentsea]\nurl = "x"\nenv = { FOO = "bar" }\ntool_timeout_sec = 3\n',
+      );
+      await run(home, ['install', '--agent', 'codex', '--url', fake.url, '--replace', '--yes', '--no-verify']);
+      expect(readFileSync(file, 'utf8')).toBe(
+        `[mcp_servers.agentsea]\nurl = "${fake.url}"\nbearer_token_env_var = "AGENTSEA_MCP_TOKEN"\ntool_timeout_sec = 3\n`,
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'masks comments and multi-line strings in dry-run diffs',
+    async () => {
+      const home = makeHome();
+      write(
+        home,
+        '.codex/config.toml',
+        '[mcp_servers.agentsea]\nurl = "https://other.example.com/mcp" # ak_live_TOMLCOMMENT\ncommand = """ak_live_MULTI1\nak_live_MULTI2 and more\n"""\n',
+      );
+      write(
+        home,
+        '.omp/agent/mcp.json',
+        '{\n  "mcpServers": {\n    "agentsea": {\n      "type": "http", // ak_live_LINECOMMENT\n      /* ak_live_BLOCK1\n         ak_live_BLOCK2 */\n      "url": "https://other.example.com/mcp"\n    }\n  }\n}\n',
+      );
+      const dry = await run(home, ['install', '--agent', 'codex,omp', '--url', fake.url, '--replace', '--dry-run']);
+      expect(dry.code, dry.stdout + dry.stderr).toBe(0);
+      expect(dry.stdout).not.toContain('ak_live_');
+      expect(dry.stdout).toContain('[masked]');
     },
     TIMEOUT,
   );
