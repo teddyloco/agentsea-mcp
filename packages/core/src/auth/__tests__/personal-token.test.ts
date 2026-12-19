@@ -215,7 +215,8 @@ describe('several personal invoke tokens (PERSONAL_INVOKE_TOKENS)', () => {
   });
 
   it('refuses bad lists at startup, naming the variable but never a value', () => {
-    expect(parse({ PERSONAL_INVOKE_TOKENS: rotations.slice(0, 16).join(', ') }).personalInvokeTokens).toHaveLength(16);
+    const fullList = rotations.slice(0, 16).join(', ');
+    expect(parse({ PERSONAL_INVOKE_TOKENS: fullList }).personalInvokeTokens).toHaveLength(16);
     const cases: [string, Record<string, string>, RegExp][] = [
       ['empty middle', { PERSONAL_INVOKE_TOKENS: `${extraA},,${extraB}` }, /entry 2: empty$/],
       ['leading comma', { PERSONAL_INVOKE_TOKENS: `,${extraA}` }, /entry 1: empty$/],
@@ -240,7 +241,16 @@ describe('several personal invoke tokens (PERSONAL_INVOKE_TOKENS)', () => {
       ['whitespace', { PERSONAL_INVOKE_TOKENS: `${extraA} ${extraB}` }, /entry 1: .*no whitespace/],
       ['akema prefix', { PERSONAL_INVOKE_TOKENS: `akema_${extraA}` }, /entry 1: .*akema_/],
       ['guessable', { PERSONAL_INVOKE_TOKENS: `${extraA},${'ab'.repeat(20)}` }, /entry 2: .*random/],
-      ['17 entries', { PERSONAL_INVOKE_TOKENS: rotations.join(',') }, /PERSONAL_INVOKE_TOKENS lists at most 16 tokens/],
+      [
+        '16 tokens and two trailing commas',
+        { PERSONAL_INVOKE_TOKENS: `${fullList},,` },
+        /^PERSONAL_INVOKE_TOKENS entry 17: empty$/,
+      ],
+      [
+        '17 valid tokens',
+        { PERSONAL_INVOKE_TOKENS: rotations.join(',') },
+        /^PERSONAL_INVOKE_TOKENS lists at most 16 tokens$/,
+      ],
     ];
     const values = [invoke, admin, extraA, extraB, extraB.slice(0, 31), 'short', 'ab'.repeat(20), ...rotations];
     for (const [name, env, message] of cases) {

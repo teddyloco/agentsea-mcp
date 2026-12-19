@@ -36,6 +36,10 @@ immediately. To [rotate an invoke token without a gap](auth-contract.md#personal
 add the new value to `PERSONAL_INVOKE_TOKENS` and restart. Switch clients to the new token, then
 remove the old value and restart again.
 
+With Docker Compose, recreate the container after each edit to `.env` by running
+`docker compose up -d --force-recreate agentsea-mcp`. The `docker compose restart` command
+keeps the old environment.
+
 For the AgentSea module (`AGENTSEA_MODULE_ENABLED=true`) add `AGENTSEA_LEASE_HMAC_KEY`
 (32+ bytes; `hex:` or `base64:` prefix to decode, else UTF-8), optionally `AGS_SHIELD_URL`, and, to
 read the instance-wide Shield status, `OBSERVABILITY_ENABLED=true` with

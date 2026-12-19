@@ -9,7 +9,7 @@ type PersonalConfig = Pick<
   'resourceUrl' | 'ownerSubject' | 'personalInvokeToken' | 'personalInvokeTokens' | 'personalAdminToken'
 >;
 
-/** Most entries in `PERSONAL_INVOKE_TOKENS`. */
+/** Maximum number of non-empty entries in `PERSONAL_INVOKE_TOKENS`. */
 export const MAX_PERSONAL_INVOKE_TOKENS = 16;
 
 const ENCODER = new TextEncoder();
@@ -69,7 +69,7 @@ export function validatePersonalTokens(invoke?: string, admin?: string, extraInv
   if (invoke !== undefined && admin !== undefined && constantTimeEqual(ENCODER.encode(invoke), ENCODER.encode(admin))) {
     throw new Error('Personal invoke and admin tokens must differ');
   }
-  if (extraInvoke.length > MAX_PERSONAL_INVOKE_TOKENS) {
+  if (extraInvoke.filter((token) => token !== '').length > MAX_PERSONAL_INVOKE_TOKENS) {
     throw new Error(`PERSONAL_INVOKE_TOKENS lists at most ${MAX_PERSONAL_INVOKE_TOKENS} tokens`);
   }
   const seen = new Set<string>();
