@@ -25,6 +25,7 @@ export interface Env {
   OAUTH_ISSUER?: string;
   PERSONAL_INVOKE_TOKEN?: string;
   PERSONAL_ACCESS_TOKEN?: string;
+  PERSONAL_INVOKE_TOKENS?: string;
   PERSONAL_ADMIN_TOKEN?: string;
   AGENTSEA_MODULE_ENABLED?: string;
   AGS_SHIELD_URL?: string;
@@ -196,6 +197,7 @@ function appFor(env: Env): Promise<App> {
     env.OAUTH_ISSUER,
     env.PERSONAL_INVOKE_TOKEN,
     env.PERSONAL_ACCESS_TOKEN,
+    env.PERSONAL_INVOKE_TOKENS,
     env.PERSONAL_ADMIN_TOKEN,
     env.AGENTSEA_MODULE_ENABLED,
     env.AGS_SHIELD_URL,

@@ -580,7 +580,9 @@ export function describeCapabilities(inputs: CapabilityInputs): Capabilities {
       resource: config.resourceUrl,
       authorizationServers:
         config.oauthEnabled === false ? [] : config.ema ? [config.issuer, config.ema.issuer] : [config.issuer],
-      ...(config.personalInvokeToken || config.personalAdminToken ? { personalBearer: true } : {}),
+      ...(config.personalInvokeToken || config.personalInvokeTokens?.length || config.personalAdminToken
+        ? { personalBearer: true }
+        : {}),
       protectedResourceMetadata: inputs.protectedResourceMetadata,
       scopesSupported: [...inputs.scopes],
       ownerPinned: config.ownerSubject !== undefined,

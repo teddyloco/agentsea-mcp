@@ -128,10 +128,10 @@ before the pin is set, because afterwards their tokens are refused.
 ### Personal bearer tokens (PAT-only)
 
 A single-owner instance can authenticate with static bearer tokens instead of OAuth. Set
-`PERSONAL_INVOKE_TOKEN` (alias `PERSONAL_ACCESS_TOKEN`; both set must be equal) and/or
-`PERSONAL_ADMIN_TOKEN`. Without `OAUTH_ISSUER` the instance is **PAT-only**: it advertises no
-authorization server and signs nobody in. With `OAUTH_ISSUER` set, personal tokens work next to
-OAuth. `AUTH_MODE=disabled` refuses them.
+`PERSONAL_INVOKE_TOKEN` (alias `PERSONAL_ACCESS_TOKEN`; both set must be equal),
+`PERSONAL_INVOKE_TOKENS` and/or `PERSONAL_ADMIN_TOKEN`. Without `OAUTH_ISSUER` the instance is
+**PAT-only**: it advertises no authorization server and signs nobody in. With `OAUTH_ISSUER` set,
+personal tokens work next to OAuth. `AUTH_MODE=disabled` refuses them.
 
 | Token  | Scopes                                                            | Use                                                              |
 | ------ | ----------------------------------------------------------------- | ---------------------------------------------------------------- |
@@ -142,6 +142,16 @@ Separation of duties holds: the invoke token cannot change settings and the admi
 invoke. Both authenticate as a `user` principal whose subject is
 `GATEWAY_OWNER_SUBJECT`, or `agentsea:personal` when it is unset. They are never delegated, never
 exchanged for another audience and never forwarded upstream.
+
+**Several invoke tokens.** `PERSONAL_INVOKE_TOKENS` adds up to 16 more invoke tokens, comma
+separated (whitespace around the commas is ignored), for example one per machine. Each grants
+exactly the invoke scopes above as the same owner principal, never the admin scopes, and may be
+set with or without `PERSONAL_INVOKE_TOKEN`. To revoke one machine, remove its token from the list
+and restart or redeploy: that token answers 401 from then on and the others keep working. Every
+entry follows the startup rules below, must be unique and must differ from `PERSONAL_INVOKE_TOKEN`
+and `PERSONAL_ADMIN_TOKEN`; a refusal names the variable and the entry position, never the value.
+A request's token is compared against every configured invoke digest, without stopping at the
+first match.
 
 Startup refuses a token that is shorter than 32 bytes, contains whitespace, starts with `akema_`,
 equals the other role's token, or looks guessable: fewer than 8 distinct characters, one unit of up
@@ -157,7 +167,9 @@ A PAT-only instance cannot serve features that need real AgentSea sign-in: `CONS
 90 days) and at once when it may have leaked. Generate a new value, set it as the secret (for the
 Worker, `wrangler secret put PERSONAL_ADMIN_TOKEN`; for Node or Docker, the environment or `.env`)
 and restart or redeploy. The old value stops working at that moment: there is no overlap window, so
-update every client first or right after. Rotate the invoke and admin tokens independently.
+update every client first or right after. Rotate the invoke and admin tokens independently. To
+rotate without a gap, add the new value to `PERSONAL_INVOKE_TOKENS`, restart, move the clients,
+then remove the old value and restart again.
 
 **Shield status is an operator view.** `GET /api/v1/agentsea/shield` and the `shield_quota_status`
 tool describe the whole instance, not the caller's data. They need `observability:operator` **and**

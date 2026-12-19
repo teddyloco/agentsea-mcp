@@ -26,7 +26,9 @@ the instance then serves the proof itself, and a reverse proxy in front of it mu
 ([auth contract](auth-contract.md#self-hosted-registration-proof)).
 
 A single-owner instance can skip OAuth and use static bearer tokens: set `PERSONAL_INVOKE_TOKEN`
-(or its alias `PERSONAL_ACCESS_TOKEN`) for agents and `PERSONAL_ADMIN_TOKEN` for management, each
+(or its alias `PERSONAL_ACCESS_TOKEN`) for agents, optionally `PERSONAL_INVOKE_TOKENS` (up to 16
+more invoke tokens, comma separated, for example one per machine so each can be revoked alone) and
+`PERSONAL_ADMIN_TOKEN` for management, each
 random and at least 32 bytes (`openssl rand -hex 32`; repeated or low-entropy values stop startup),
 and leave `OAUTH_ISSUER` unset. That PAT-only mode refuses `CONSOLE_ENABLED`, `KIT_SKILLS_ENABLED`
 and `EMA_ENABLED`. Rotate a token by setting a new value and restarting: the old one stops working

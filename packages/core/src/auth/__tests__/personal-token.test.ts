@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { createTestIssuer, ISSUER, RESOURCE } from '../../../test/helpers.js';
+import { connectClient, createTestIssuer, ISSUER, RESOURCE } from '../../../test/helpers.js';
 import { parseConfig } from '../../config.js';
-import { protectedResourceMetadata } from '../../http-app.js';
+import { createGatewayApp, protectedResourceMetadata } from '../../http-app.js';
+import { createStaticSkillProvider } from '../../skills/skill-provider.js';
+import { openNodeSqlite } from '../../store/node-sqlite.js';
+import { ensureSchema } from '../../store/sql.js';
 import { createPersonalTokenVerifier, PERSONAL_ADMIN_SCOPES, PERSONAL_INVOKE_SCOPES } from '../personal-token.js';
 import { bearerTokenOf, createTokenVerifier, principalOf } from '../verifier.js';
 
@@ -112,5 +115,146 @@ describe('personal bearer authentication', () => {
     expect(bearerTokenOf(principalOf(await verifier.verifyAccessToken(jwt)))).toBe(jwt);
     const personal = createTokenVerifier(parse({ PERSONAL_ACCESS_TOKEN: invoke }), issuer.keySet);
     await expect(personal.verifyAccessToken(jwt)).rejects.toThrow(/invalid/i);
+  });
+});
+
+describe('several personal invoke tokens (PERSONAL_INVOKE_TOKENS)', () => {
+  const extraA = 'Zp3Lw8Qe5Rt1Yu7Io2Pa9Sd4Fg6Hj0Kx';
+  const extraB = 'Mn7Bv2Cx9Za4Sd6Fg1Hj8Kl3Qw5Er0Ty';
+  // 17 distinct valid tokens: rotations of a token of 32 distinct characters.
+  const rotations = Array.from({ length: 17 }, (_, i) => `${extraA.slice(i)}${extraA.slice(0, i)}`);
+
+  async function appWith(env: Record<string, string>) {
+    const db = openNodeSqlite();
+    await ensureSchema(db);
+    const config = parse({ MODULES: 'agentsea', AGENTSEA_LEASE_HMAC_KEY: 'k'.repeat(32), ...env });
+    const app = createGatewayApp({ config, skills: await createStaticSkillProvider({}), db });
+    const fetchApp = async (input: string | URL | Request, init?: RequestInit) => app.fetch(new Request(input, init));
+    // A management route: needs mcp:manage, answers 401 to an unknown token and 403 to an invoke token.
+    const revoke = (token: string) =>
+      fetchApp(new URL('/api/v1/agentsea/leases/revoke', RESOURCE), {
+        method: 'POST',
+        body: '{}',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      });
+    return { db, fetchApp, revoke };
+  }
+
+  it('grants every extra token exactly the invoke scopes as the same owner and keeps them out of config', async () => {
+    const config = parse({
+      PERSONAL_INVOKE_TOKEN: invoke,
+      PERSONAL_INVOKE_TOKENS: ` ${extraA} ,${extraB} `,
+      PERSONAL_ADMIN_TOKEN: admin,
+      GATEWAY_OWNER_SUBJECT: 'owner',
+    });
+    expect(config.oauthEnabled).toBe(false);
+    expect(config.personalInvokeTokens).toEqual([extraA, extraB]);
+    expect(Object.keys(config)).not.toContain('personalInvokeTokens');
+    for (const token of [extraA, extraB]) expect(JSON.stringify(config)).not.toContain(token);
+    const verifier = createTokenVerifier(config);
+    for (const token of [invoke, extraA, extraB]) {
+      const info = await verifier.verifyAccessToken(token);
+      expect(info).toMatchObject({
+        clientId: 'personal-invoke',
+        scopes: PERSONAL_INVOKE_SCOPES,
+        extra: { subject: 'owner', principalKind: 'user', personal: true },
+      });
+      expect(bearerTokenOf(principalOf(info))).toBeUndefined();
+    }
+    expect((await verifier.verifyAccessToken(admin)).clientId).toBe('personal-admin');
+
+    // Extra tokens alone turn on PAT-only mode and advertise the personal bearer.
+    const only = await appWith({ PERSONAL_INVOKE_TOKENS: extraA });
+    try {
+      const caps = await (await only.fetchApp(new URL('/api/v1/capabilities', RESOURCE))).json();
+      expect(caps).toMatchObject({ auth: { authorizationServers: [], personalBearer: true } });
+      const client = await connectClient(only.fetchApp, extraA);
+      try {
+        expect(Array.isArray((await client.listTools()).tools)).toBe(true);
+      } finally {
+        await client.close();
+      }
+    } finally {
+      only.db.close();
+    }
+    const verifyOnly = createPersonalTokenVerifier(parse({ PERSONAL_INVOKE_TOKENS: extraA }));
+    expect((await verifyOnly(extraA))?.scopes).toEqual([...PERSONAL_INVOKE_SCOPES]);
+    for (const token of [extraB, `${extraA}x`, extraA.slice(1), '']) expect(await verifyOnly(token)).toBeUndefined();
+  });
+
+  it('never lets an extra token reach a management route', async () => {
+    const { db, revoke } = await appWith({
+      PERSONAL_INVOKE_TOKENS: `${extraA},${extraB}`,
+      PERSONAL_ADMIN_TOKEN: admin,
+    });
+    try {
+      for (const token of [extraA, extraB]) {
+        const refused = await revoke(token);
+        expect(refused.status).toBe(403);
+        expect(refused.headers.get('www-authenticate')).toContain('insufficient_scope');
+      }
+      // The admin token passes the scope check and fails only on the empty body.
+      expect((await revoke(admin)).status).toBe(400);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('refuses bad lists at startup, naming the variable but never a value', () => {
+    expect(parse({ PERSONAL_INVOKE_TOKENS: rotations.slice(0, 16).join(', ') }).personalInvokeTokens).toHaveLength(16);
+    const cases: [string, Record<string, string>, RegExp][] = [
+      ['duplicate', { PERSONAL_INVOKE_TOKENS: `${extraA},${extraB}, ${extraA}` }, /entry 3: repeats an earlier entry/],
+      [
+        'equal to invoke',
+        { PERSONAL_INVOKE_TOKEN: invoke, PERSONAL_INVOKE_TOKENS: `${extraA},${invoke}` },
+        /entry 2: repeats PERSONAL_INVOKE_TOKEN/,
+      ],
+      ['equal to alias', { PERSONAL_ACCESS_TOKEN: invoke, PERSONAL_INVOKE_TOKENS: invoke }, /entry 1: repeats/],
+      [
+        'equal to admin',
+        { PERSONAL_ADMIN_TOKEN: admin, PERSONAL_INVOKE_TOKENS: `${extraA},${admin}` },
+        /entry 2: must differ from PERSONAL_ADMIN_TOKEN/,
+      ],
+      ['short', { PERSONAL_INVOKE_TOKENS: `${extraA},${extraB.slice(0, 31)}` }, /entry 2: .*at least 32 bytes/],
+      ['whitespace', { PERSONAL_INVOKE_TOKENS: `${extraA} ${extraB}` }, /entry 1: .*no whitespace/],
+      ['akema prefix', { PERSONAL_INVOKE_TOKENS: `akema_${extraA}` }, /entry 1: .*akema_/],
+      ['guessable', { PERSONAL_INVOKE_TOKENS: `${extraA},${'ab'.repeat(20)}` }, /entry 2: .*random/],
+      ['17 entries', { PERSONAL_INVOKE_TOKENS: rotations.join(',') }, /PERSONAL_INVOKE_TOKENS lists at most 16 tokens/],
+    ];
+    const values = [invoke, admin, extraA, extraB, extraB.slice(0, 31), 'ab'.repeat(20), ...rotations];
+    for (const [name, env, message] of cases) {
+      let error: unknown;
+      try {
+        parse(env);
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error, name).toBeInstanceOf(Error);
+      const text = (error as Error).message;
+      expect(text, name).toMatch(/^PERSONAL_INVOKE_TOKENS /);
+      expect(text, name).toMatch(message);
+      for (const value of values) expect(text, name).not.toContain(value);
+    }
+  });
+
+  it('refuses a removed extra token with 401 while the remaining tokens keep working', async () => {
+    const before = await appWith({ PERSONAL_INVOKE_TOKEN: invoke, PERSONAL_INVOKE_TOKENS: `${extraA},${extraB}` });
+    const after = await appWith({ PERSONAL_INVOKE_TOKEN: invoke, PERSONAL_INVOKE_TOKENS: extraB });
+    try {
+      // 403 insufficient_scope means authenticated as invoke; 401 means unknown.
+      for (const token of [invoke, extraA, extraB]) expect((await before.revoke(token)).status).toBe(403);
+      expect((await after.revoke(extraA)).status).toBe(401);
+      for (const token of [invoke, extraB]) expect((await after.revoke(token)).status).toBe(403);
+      await expect(connectClient(after.fetchApp, extraA)).rejects.toThrow();
+      const client = await connectClient(after.fetchApp, extraB);
+      try {
+        expect(Array.isArray((await client.listTools()).tools)).toBe(true);
+      } finally {
+        await client.close();
+      }
+    } finally {
+      before.db.close();
+      after.db.close();
+    }
   });
 });
